@@ -5,7 +5,7 @@ PREFIX = /usr/local
 CC = cc
 WAYLAND_SCANNER = wayland-scanner
 
-PKGS = wayland-client
+PKGS = wayland-client libsystemd
 
 CPPFLAGS = -DVERSION=\"$(VERSION)\" $$(pkg-config --cflags $(PKGS))
 CFLAGS = -std=c99 -pedantic -Wall -Wextra -Werror -O2

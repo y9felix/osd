@@ -17,6 +17,7 @@
 #include <sys/time.h>
 #include <sys/timerfd.h>
 #include <sys/un.h>
+#include <systemd/sd-bus.h>
 #include <unistd.h>
 #include <wayland-client.h>
 
@@ -30,11 +31,21 @@
 
 enum {
 	OSD_VOLUME,
-	OSD_BRIGHTNESS
+	OSD_BRIGHTNESS,
+	OSD_NOTIFICATION
+};
+
+enum {
+	ICON_BLUETOOTH,
+	ICON_WIFI,
+	ICON_WIFI_DISCONNECTED,
+	ICON_BATTERY_CHARGING,
+	ICON_BATTERY_DISCHARGING
 };
 
 static void arm_timer(int seconds);
 static void blend_pixel(int x, int y, uint32_t c, int a);
+static int bluez_prop_cb(sd_bus_message *m, void *userdata, sd_bus_error *ret_error);
 static void cleanup(void);
 static void create_surface(void);
 static void destroy_surface(void);
@@ -42,11 +53,16 @@ static void die(const char *fmt, ...);
 static void draw(void);
 static void draw_arc(double cx, double cy, double r, int arc, uint32_t c, double th);
 static void draw_backlight(int x, int y, uint32_t c);
+static void draw_battery_icon(int x, int y, uint32_t c, int charging);
+static void draw_bluetooth(int x, int y, uint32_t c);
 static void draw_char(int x, int y, int ch, uint32_t c);
 static void draw_line(double x0, double y0, double x1, double y1, uint32_t c, double th);
 static int draw_string(int x, int y, const char *s, uint32_t c);
 static void draw_volume(int x, int y, uint32_t c);
+static void draw_wifi(int x, int y, uint32_t c, int disconnected);
 static void fill(uint32_t *p, int w, int h, int x, int y, int rw, int rh, uint32_t col);
+static void init_wifi(void);
+static int iwd_prop_cb(sd_bus_message *m, void *userdata, sd_bus_error *ret_error);
 static void ls_cfg(void *d, struct zwlr_layer_surface_v1 *s, uint32_t serial, uint32_t w, uint32_t h);
 static void ls_closed(void *d, struct zwlr_layer_surface_v1 *s);
 static int point_in_poly(double px, double py, const double pts[][2], int n);
@@ -61,6 +77,7 @@ static void set_visibility(int v);
 static void setup(void);
 static void sig_handler(int sig);
 static uint32_t unpack_be32(const uint8_t *p);
+static int update_power(void);
 static int update_sysfs(void);
 static int update_volume(void);
 static void usage(void);
@@ -207,14 +224,20 @@ static uint32_t *pixel_data;
 static uint32_t output_names[16];
 static uint32_t pulse_tag;
 static char *argv0;
+static char last_wifi_ssid[64];
+static char notify_text[128];
+static sd_bus *bus;
 static int output_count;
 static int timer_fd = -1;
 static int netlink_fd = -1;
 static int pulse_fd = -1;
+static int cur_ac = -1;
 static int cur_bright = -1;
 static int cur_vol = -1;
 static int cur_mute;
 static int osd_type = OSD_VOLUME;
+static int notify_icon;
+static int notify_disconnected;
 static int selected_corner;
 static int visible;
 static int configured;
@@ -254,9 +277,72 @@ blend_pixel(int x, int y, uint32_t c, int a)
 	    | (((c & 0xff) * fa + (bg & 0xff) * ia) / 255);
 }
 
+static int
+bluez_prop_cb(sd_bus_message *m, void *userdata, sd_bus_error *ret_error)
+{
+	const char *iface, *path, *prop;
+	char *alias;
+	int bval, connected, r;
+	uint8_t pct;
+
+	(void)userdata;
+	(void)ret_error;
+	if (sd_bus_message_read(m, "s", &iface) < 0 || strcmp(iface, "org.bluez.Device1") != 0)
+		return 0;
+	if (sd_bus_message_enter_container(m, SD_BUS_TYPE_ARRAY, "{sv}") < 0)
+		return 0;
+	connected = -1;
+	while (sd_bus_message_enter_container(m, SD_BUS_TYPE_DICT_ENTRY, "sv") > 0) {
+		if (sd_bus_message_read(m, "s", &prop) >= 0 && strcmp(prop, "Connected") == 0) {
+			if (sd_bus_message_enter_container(m, SD_BUS_TYPE_VARIANT, "b") >= 0) {
+				if (sd_bus_message_read(m, "b", &bval) >= 0)
+					connected = bval;
+				sd_bus_message_exit_container(m);
+			}
+		} else {
+			sd_bus_message_skip(m, "v");
+		}
+		sd_bus_message_exit_container(m);
+	}
+	sd_bus_message_exit_container(m);
+
+	if (connected < 0)
+		return 0;
+
+	path = sd_bus_message_get_path(m);
+	alias = NULL;
+	if (sd_bus_get_property_string(bus, "org.bluez", path, "org.bluez.Device1", "Alias", NULL, &alias) < 0 || !alias)
+		alias = strdup("Device");
+
+	if (connected) {
+		pct = 0;
+		r = sd_bus_get_property_trivial(bus, "org.bluez", path, "org.bluez.Battery1", "Percentage", NULL, 'y', &pct);
+		if (r >= 0 && pct <= 100)
+			snprintf(notify_text, sizeof(notify_text), "%s %u%% connected", alias, (unsigned)pct);
+		else
+			snprintf(notify_text, sizeof(notify_text), "%s connected", alias);
+		notify_disconnected = 0;
+	} else {
+		snprintf(notify_text, sizeof(notify_text), "%s disconnected", alias);
+		notify_disconnected = 1;
+	}
+	free(alias);
+
+	notify_icon = ICON_BLUETOOTH;
+	osd_type = OSD_NOTIFICATION;
+	visible = 1;
+	arm_timer(hide_time);
+	draw();
+	return 0;
+}
+
 static void
 cleanup(void)
 {
+	if (bus) {
+		sd_bus_flush_close_unref(bus);
+		bus = NULL;
+	}
 	pulse_disconnect();
 	if (timer_fd >= 0)
 		close(timer_fd);
@@ -351,6 +437,30 @@ draw(void)
 
 	bx = border_width + padding_x;
 	by = border_width + (bg_h - icon_size) / 2;
+
+	if (osd_type == OSD_NOTIFICATION) {
+		col = notify_disconnected ? color_disabled : color_text;
+		if (notify_icon == ICON_BLUETOOTH)
+			draw_bluetooth(bx, by, col);
+		else if (notify_icon == ICON_WIFI)
+			draw_wifi(bx, by, col, 0);
+		else if (notify_icon == ICON_WIFI_DISCONNECTED)
+			draw_wifi(bx, by, col, 1);
+		else if (notify_icon == ICON_BATTERY_CHARGING)
+			draw_battery_icon(bx, by, col, 1);
+		else
+			draw_battery_icon(bx, by, col, 0);
+
+		tx = bx + icon_size + spacing;
+		ty = border_width + (bg_h - font_height) / 2;
+		draw_string(tx, ty, notify_text, color_text);
+
+		wl_surface_attach(surf, buf, 0, 0);
+		wl_surface_damage(surf, 0, 0, popup_width, popup_height);
+		wl_surface_commit(surf);
+		return;
+	}
+
 	if (osd_type == OSD_VOLUME)
 		draw_volume(bx, by, cur_mute ? color_disabled : color_text);
 	else
@@ -459,6 +569,39 @@ draw_backlight(int x, int y, uint32_t c)
 }
 
 static void
+draw_battery_icon(int x, int y, uint32_t c, int charging)
+{
+	draw_line(x + 2.0, y + 5.0, x + 15.0, y + 5.0, c, 0.75);
+	draw_line(x + 2.0, y + 15.0, x + 15.0, y + 15.0, c, 0.75);
+	draw_line(x + 2.0, y + 5.0, x + 2.0, y + 15.0, c, 0.75);
+	draw_line(x + 15.0, y + 5.0, x + 15.0, y + 8.0, c, 0.75);
+	draw_line(x + 15.0, y + 12.0, x + 15.0, y + 15.0, c, 0.75);
+	draw_line(x + 15.0, y + 8.0, x + 17.5, y + 8.0, c, 0.75);
+	draw_line(x + 17.5, y + 8.0, x + 17.5, y + 12.0, c, 0.75);
+	draw_line(x + 15.0, y + 12.0, x + 17.5, y + 12.0, c, 0.75);
+
+	if (charging) {
+		draw_line(x + 10.0, y + 6.5, x + 7.0, y + 10.5, c, 0.85);
+		draw_line(x + 7.0, y + 10.5, x + 10.5, y + 9.5, c, 0.85);
+		draw_line(x + 10.5, y + 9.5, x + 7.5, y + 13.5, c, 0.85);
+	} else {
+		draw_line(x + 5.0, y + 7.5, x + 5.0, y + 12.5, c, 0.75);
+		draw_line(x + 8.0, y + 7.5, x + 8.0, y + 12.5, c, 0.75);
+		draw_line(x + 11.0, y + 7.5, x + 11.0, y + 12.5, c, 0.75);
+	}
+}
+
+static void
+draw_bluetooth(int x, int y, uint32_t c)
+{
+	draw_line(x + 10.0, y + 2.0, x + 10.0, y + 18.0, c, 0.75);
+	draw_line(x + 10.0, y + 2.0, x + 14.5, y + 6.0, c, 0.75);
+	draw_line(x + 14.5, y + 6.0, x + 5.5, y + 14.0, c, 0.75);
+	draw_line(x + 5.5, y + 6.0, x + 14.5, y + 14.0, c, 0.75);
+	draw_line(x + 14.5, y + 14.0, x + 10.0, y + 18.0, c, 0.75);
+}
+
+static void
 draw_char(int x, int y, int ch, uint32_t c)
 {
 	int col, row;
@@ -554,6 +697,49 @@ draw_volume(int x, int y, uint32_t c)
 }
 
 static void
+draw_wifi(int x, int y, uint32_t c, int disconnected)
+{
+	double a, cx, cy, da, dist, dt, edge_a, edge_r, r, span;
+	double radii[3] = { 5.5, 9.5, 13.5 };
+	int i, max_x, max_y, min_x, min_y, px, py;
+
+	cx = x + 10.0;
+	cy = y + 16.5;
+	span = 0.75;
+	for (i = 0; i < 3; i++) {
+		r = radii[i];
+		min_x = (int)floor(cx - r - 2);
+		max_x = (int)ceil(cx + r + 2);
+		min_y = (int)floor(cy - r - 2);
+		max_y = (int)ceil(cy + 2);
+		for (py = min_y; py <= max_y; py++) {
+			for (px = min_x; px <= max_x; px++) {
+				dist = hypot(px + 0.5 - cx, py + 0.5 - cy);
+				dt = fabs(dist - r);
+				if (dt > 1.2)
+					continue;
+				a = atan2(py + 0.5 - cy, px + 0.5 - cx);
+				da = fabs(a - (-M_PI / 2.0));
+				if (da > span + 0.2)
+					continue;
+				edge_a = (da > span) ? 1.0 - (da - span) / 0.2 : 1.0;
+				edge_r = 1.0 - dt / 1.2;
+				blend_pixel(px, py, c, (int)(edge_r * edge_a * 255));
+			}
+		}
+	}
+	for (py = y + 15; py <= y + 18; py++) {
+		for (px = x + 9; px <= x + 11; px++) {
+			dist = hypot(px + 0.5 - cx, py + 0.5 - (cy - 0.5));
+			if (dist < 1.3)
+				blend_pixel(px, py, c, (int)((1.3 - dist) / 1.3 * 255));
+		}
+	}
+	if (disconnected)
+		draw_line(x + 3.0, y + 3.0, x + 17.0, y + 17.0, c, 0.9);
+}
+
+static void
 fill(uint32_t *p, int w, int h, int x, int y, int rw, int rh, uint32_t col)
 {
 	int i, j, x1, y1;
@@ -571,6 +757,91 @@ fill(uint32_t *p, int w, int h, int x, int y, int rw, int rh, uint32_t col)
 	for (j = y; j < y1; j++)
 		for (i = x; i < x1; i++)
 			p[j * w + i] = col;
+}
+
+static void
+init_wifi(void)
+{
+	char *cnet, *ssid;
+
+	if (!bus)
+		return;
+	cnet = NULL;
+	if (sd_bus_get_property_string(bus, "net.connman.iwd", "/net/connman/iwd/0/3",
+	    "net.connman.iwd.Station", "ConnectedNetwork", NULL, &cnet) >= 0 && cnet) {
+		ssid = NULL;
+		if (sd_bus_get_property_string(bus, "net.connman.iwd", cnet,
+		    "net.connman.iwd.Network", "Name", NULL, &ssid) >= 0 && ssid) {
+			snprintf(last_wifi_ssid, sizeof(last_wifi_ssid), "%s", ssid);
+			free(ssid);
+		}
+		free(cnet);
+	}
+}
+
+static int
+iwd_prop_cb(sd_bus_message *m, void *userdata, sd_bus_error *ret_error)
+{
+	const char *iface, *path, *prop, *val;
+	char *cnet, *ssid;
+	char state[32];
+
+	(void)userdata;
+	(void)ret_error;
+	if (sd_bus_message_read(m, "s", &iface) < 0 || strcmp(iface, "net.connman.iwd.Station") != 0)
+		return 0;
+	if (sd_bus_message_enter_container(m, SD_BUS_TYPE_ARRAY, "{sv}") < 0)
+		return 0;
+	state[0] = '\0';
+	while (sd_bus_message_enter_container(m, SD_BUS_TYPE_DICT_ENTRY, "sv") > 0) {
+		if (sd_bus_message_read(m, "s", &prop) >= 0 && strcmp(prop, "State") == 0) {
+			if (sd_bus_message_enter_container(m, SD_BUS_TYPE_VARIANT, "s") >= 0) {
+				if (sd_bus_message_read(m, "s", &val) >= 0)
+					snprintf(state, sizeof(state), "%s", val);
+				sd_bus_message_exit_container(m);
+			}
+		} else {
+			sd_bus_message_skip(m, "v");
+		}
+		sd_bus_message_exit_container(m);
+	}
+	sd_bus_message_exit_container(m);
+
+	if (!state[0])
+		return 0;
+
+	path = sd_bus_message_get_path(m);
+	if (strcmp(state, "connected") == 0) {
+		cnet = NULL;
+		if (sd_bus_get_property_string(bus, "net.connman.iwd", path,
+		    "net.connman.iwd.Station", "ConnectedNetwork", NULL, &cnet) >= 0 && cnet) {
+			ssid = NULL;
+			if (sd_bus_get_property_string(bus, "net.connman.iwd", cnet,
+			    "net.connman.iwd.Network", "Name", NULL, &ssid) >= 0 && ssid) {
+				snprintf(last_wifi_ssid, sizeof(last_wifi_ssid), "%s", ssid);
+				free(ssid);
+			}
+			free(cnet);
+		}
+		notify_icon = ICON_WIFI;
+		notify_disconnected = 0;
+		snprintf(notify_text, sizeof(notify_text), "%s connected",
+		    last_wifi_ssid[0] ? last_wifi_ssid : "WiFi");
+		osd_type = OSD_NOTIFICATION;
+		visible = 1;
+		arm_timer(hide_time);
+		draw();
+	} else if (strcmp(state, "disconnected") == 0) {
+		notify_icon = ICON_WIFI_DISCONNECTED;
+		notify_disconnected = 1;
+		snprintf(notify_text, sizeof(notify_text), "%s disconnected",
+		    last_wifi_ssid[0] ? last_wifi_ssid : "WiFi");
+		osd_type = OSD_NOTIFICATION;
+		visible = 1;
+		arm_timer(hide_time);
+		draw();
+	}
+	return 0;
 }
 
 static void
@@ -884,6 +1155,15 @@ setup(void)
 			netlink_fd = -1;
 		}
 	}
+
+	if (sd_bus_open_system(&bus) >= 0) {
+		sd_bus_match_signal(bus, NULL, "org.bluez", NULL,
+		    "org.freedesktop.DBus.Properties", "PropertiesChanged",
+		    bluez_prop_cb, NULL);
+		sd_bus_match_signal(bus, NULL, "net.connman.iwd", NULL,
+		    "org.freedesktop.DBus.Properties", "PropertiesChanged",
+		    iwd_prop_cb, NULL);
+	}
 }
 
 static void
@@ -900,6 +1180,41 @@ unpack_be32(const uint8_t *p)
 	    ((uint32_t)p[1] << 16) |
 	    ((uint32_t)p[2] << 8) |
 	    (uint32_t)p[3];
+}
+
+static int
+update_power(void)
+{
+	int ac, cap;
+
+	ac = read_sysfs(ac_path, "online");
+	if (ac < 0 || ac == cur_ac)
+		return 0;
+
+	cap = read_sysfs(battery_path, "capacity");
+	if (cap < 0)
+		cap = 0;
+	if (cap > 100)
+		cap = 100;
+
+	if (cur_ac >= 0) {
+		if (ac == 1) {
+			notify_icon = ICON_BATTERY_CHARGING;
+			notify_disconnected = 0;
+			snprintf(notify_text, sizeof(notify_text), "%d%% charging", cap);
+		} else {
+			notify_icon = ICON_BATTERY_DISCHARGING;
+			notify_disconnected = 1;
+			snprintf(notify_text, sizeof(notify_text), "%d%% discharging", cap);
+		}
+		osd_type = OSD_NOTIFICATION;
+		visible = 1;
+		arm_timer(hide_time);
+		draw();
+	}
+
+	cur_ac = ac;
+	return 1;
 }
 
 static int
@@ -955,14 +1270,14 @@ update_volume(void)
 static void
 usage(void)
 {
-	die("usage: %s [-b pct] [-c corner] [-h] [-t pct] [-v]", argv0);
+	die("usage: %s [-b pct] [-c corner] [-h] [-n type [text]] [-t pct] [-v]", argv0);
 }
 
 int
 main(int argc, char *argv[])
 {
-	struct pollfd pfds[4];
-	char *end;
+	struct pollfd pfds[5];
+	char *end, *test_icon_str;
 	uint64_t exp;
 	char nlk[512];
 	long val;
@@ -973,9 +1288,10 @@ main(int argc, char *argv[])
 	test_mode = 0;
 	test_pct = -1;
 	test_type = OSD_VOLUME;
+	test_icon_str = NULL;
 	initialized = 0;
 
-	while ((opt = getopt(argc, argv, "b:c:ht:v")) != -1) {
+	while ((opt = getopt(argc, argv, "b:c:hn:t:v")) != -1) {
 		switch (opt) {
 		case 'b':
 			errno = 0;
@@ -1000,6 +1316,11 @@ main(int argc, char *argv[])
 			else
 				die("invalid corner: %s", optarg);
 			break;
+		case 'n':
+			test_icon_str = optarg;
+			test_type = OSD_NOTIFICATION;
+			test_mode = 1;
+			break;
 		case 't':
 			errno = 0;
 			val = strtol(optarg, &end, 10);
@@ -1019,22 +1340,62 @@ main(int argc, char *argv[])
 	}
 	argc -= optind;
 	argv += optind;
-	if (argc != 0)
+
+	if (test_mode && test_type == OSD_NOTIFICATION) {
+		if (argc > 1)
+			usage();
+		if (!strcmp(test_icon_str, "bt")) {
+			notify_icon = ICON_BLUETOOTH;
+			notify_disconnected = 0;
+			snprintf(notify_text, sizeof(notify_text), "%s",
+			    argc > 0 ? argv[0] : "A8Pro 90% connected");
+		} else if (!strcmp(test_icon_str, "btoff")) {
+			notify_icon = ICON_BLUETOOTH;
+			notify_disconnected = 1;
+			snprintf(notify_text, sizeof(notify_text), "%s",
+			    argc > 0 ? argv[0] : "A8Pro disconnected");
+		} else if (!strcmp(test_icon_str, "wifi")) {
+			notify_icon = ICON_WIFI;
+			notify_disconnected = 0;
+			snprintf(notify_text, sizeof(notify_text), "%s",
+			    argc > 0 ? argv[0] : "RT-5GPON-A11E connected");
+		} else if (!strcmp(test_icon_str, "wifioff")) {
+			notify_icon = ICON_WIFI_DISCONNECTED;
+			notify_disconnected = 1;
+			snprintf(notify_text, sizeof(notify_text), "%s",
+			    argc > 0 ? argv[0] : "RT-5GPON-A11E disconnected");
+		} else if (!strcmp(test_icon_str, "batchg")) {
+			notify_icon = ICON_BATTERY_CHARGING;
+			notify_disconnected = 0;
+			snprintf(notify_text, sizeof(notify_text), "%s",
+			    argc > 0 ? argv[0] : "74% charging");
+		} else if (!strcmp(test_icon_str, "batdis")) {
+			notify_icon = ICON_BATTERY_DISCHARGING;
+			notify_disconnected = 1;
+			snprintf(notify_text, sizeof(notify_text), "%s",
+			    argc > 0 ? argv[0] : "74% discharging");
+		} else {
+			die("invalid notification type: %s", test_icon_str);
+		}
+	} else if (argc != 0) {
 		usage();
+	}
 
 	setup();
 	if (test_mode) {
 		osd_type = test_type;
 		if (test_type == OSD_VOLUME)
 			cur_vol = test_pct;
-		else
+		else if (test_type == OSD_BRIGHTNESS)
 			cur_bright = test_pct;
 		visible = 1;
 		arm_timer(hide_time);
 		draw();
 	} else {
+		update_power();
 		update_sysfs();
 		update_volume();
+		init_wifi();
 		initialized = 1;
 	}
 
@@ -1046,6 +1407,7 @@ main(int argc, char *argv[])
 	pfds[2].fd = netlink_fd;
 	pfds[2].events = POLLIN;
 	pfds[3].events = POLLIN;
+	pfds[4].events = POLLIN;
 
 	while (running) {
 		if (!ls && output_count > 0)
@@ -1053,12 +1415,16 @@ main(int argc, char *argv[])
 		if (!test_mode && pulse_fd < 0)
 			update_volume();
 		pfds[3].fd = pulse_fd;
+		pfds[4].fd = bus ? sd_bus_get_fd(bus) : -1;
+		pfds[4].events = bus ? sd_bus_get_events(bus) : 0;
 
 		while (wl_display_prepare_read(dpy) < 0)
 			wl_display_dispatch_pending(dpy);
 		wl_display_flush(dpy);
+		if (bus)
+			sd_bus_flush(bus);
 
-		if (poll(pfds, 4, -1) < 0) {
+		if (poll(pfds, 5, -1) < 0) {
 			wl_display_cancel_read(dpy);
 			if (errno != EINTR)
 				running = 0;
@@ -1089,6 +1455,8 @@ main(int argc, char *argv[])
 				arm_timer(hide_time);
 				draw();
 			}
+			if (initialized)
+				update_power();
 		}
 
 		if (!test_mode && pulse_fd >= 0 &&
@@ -1101,6 +1469,11 @@ main(int argc, char *argv[])
 				arm_timer(hide_time);
 				draw();
 			}
+		}
+
+		if (!test_mode && bus && (pfds[4].revents & (POLLIN | POLLOUT))) {
+			while (sd_bus_process(bus, NULL) > 0)
+				continue;
 		}
 	}
 

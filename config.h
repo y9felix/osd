@@ -28,6 +28,8 @@ static const uint32_t color_accent          = 0xff7e56c3;
 static const uint32_t color_inactive_accent = 0xff333333;
 static const uint32_t color_disabled        = 0xff666666;
 
+static const char *ac_path        = "/sys/class/power_supply/AC";
 static const char *backlight_path = "/sys/class/backlight/intel_backlight";
+static const char *battery_path   = "/sys/class/power_supply/BAT0";
 static const char *pulse_path     = "/run/user/%u/pulse/native";
 static const char *pulse_cookie   = "%s/.config/pulse/cookie";
