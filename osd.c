@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 
+#include <err.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/netlink.h>
@@ -7,7 +8,6 @@
 #include <poll.h>
 #include <pwd.h>
 #include <signal.h>
-#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -29,7 +29,7 @@
 #endif
 
 #define LEN(a) (sizeof(a) / sizeof((a)[0]))
-#define MAX_WIDTH 1024
+#define MAXWIDTH 1024
 
 enum {
 	OSD_VOLUME,
@@ -44,57 +44,61 @@ enum {
 	PA_CMD_SUBSCRIBE       = 35
 };
 
-static void arm_timer(int seconds);
-static void blend_pixel(int x, int y, uint32_t c, int a);
-static int bluez_prop_cb(sd_bus_message *m, void *userdata, sd_bus_error *ret_error);
-static double box_dist(double px, double py, double cx, double cy, double rx, double ry, double r);
+struct testnotification {
+	const char *type;
+	int icon;
+	int disconnected;
+	const char *defaulttext;
+};
+
+static void armtimer(int seconds);
+static void blendpixel(int x, int y, uint32_t c, int a);
+static int bluezbattery(const char *sinkname);
+static int bluezpropcb(sd_bus_message *m, void *userdata, sd_bus_error *reterror);
+static double boxdist(double px, double py, double cx, double cy, double rx, double ry, double r);
 static void cleanup(void);
-static void create_surface(void);
-static void destroy_surface(void);
-static void die(const char *fmt, ...);
-static int drain_buf(size_t len);
+static void createsurface(void);
+static void destroysurface(void);
+static int drainbuf(size_t len);
 static void draw(void);
-static void draw_arc(double cx, double cy, double r, int arc, uint32_t c, double th);
-static void draw_backlight(int x, int y, uint32_t c);
-static void draw_battery_icon(int x, int y, uint32_t c, int charging);
-static void draw_bluetooth(int x, int y, uint32_t c);
-static void draw_char(int x, int y, int ch, uint32_t c);
-static void draw_line(double x0, double y0, double x1, double y1, uint32_t c, double th);
-static void draw_notification(int bx, int by, int bg_h);
-static void draw_slider(int bx, int by, int bg_h);
-static void draw_string(int x, int y, const char *s, uint32_t c);
-static void draw_volume(int x, int y, uint32_t c);
-static void draw_wifi(int x, int y, uint32_t c, int disconnected);
+static void drawarc(double cx, double cy, double r, int arc, uint32_t c, double th);
+static void drawbacklight(int x, int y, uint32_t c);
+static void drawbattery(int x, int y, uint32_t c, int charging);
+static void drawbluetooth(int x, int y, uint32_t c);
+static void drawchar(int x, int y, int ch, uint32_t c);
+static void drawline(double x0, double y0, double x1, double y1, uint32_t c, double th);
+static void drawnotification(int bx, int by, int bgh);
+static void drawslider(int bx, int by, int bgh);
+static void drawstring(int x, int y, const char *s, uint32_t c);
+static void drawvolume(int x, int y, uint32_t c);
+static void drawwifi(int x, int y, uint32_t c, int disconnected);
 static void fill(int x, int y, int rw, int rh, uint32_t col);
-static int get_bluez_battery(const char *sink_name);
-static void hide_osd(void);
-static int iwd_prop_cb(sd_bus_message *m, void *userdata, sd_bus_error *ret_error);
-static void ls_cfg(void *d, struct zwlr_layer_surface_v1 *s, uint32_t serial, uint32_t w, uint32_t h);
-static void ls_closed(void *d, struct zwlr_layer_surface_v1 *s);
-static void pack_be32(uint8_t *p, uint32_t v);
-static int parse_pct(const char *s);
-static int point_in_poly(double px, double py, const double pts[][2], int n);
-static int pulse_connect(void);
-static void pulse_disconnect(void);
-static int pulse_req(uint32_t cmd, const uint8_t *b, size_t blen, uint8_t *resp, size_t rlen);
-static int read_sysfs(const char *base, const char *entry);
-static int recv_buf(void *buf, size_t len);
-static void reg_glob(void *d, struct wl_registry *r, uint32_t n, const char *i, uint32_t v);
-static void reg_remove(void *d, struct wl_registry *r, uint32_t n);
-static void set_width(int w);
+static void hideosd(void);
+static int inpoly(double px, double py, const double pts[][2], int n);
+static int iwdpropcb(sd_bus_message *m, void *userdata, sd_bus_error *reterror);
+static void lscfg(void *d, struct zwlr_layer_surface_v1 *s, uint32_t serial, uint32_t w, uint32_t h);
+static void lsclosed(void *d, struct zwlr_layer_surface_v1 *s);
+static void packbe32(uint8_t *p, uint32_t v);
+static int parsepct(const char *s);
+static int pulseconnect(void);
+static void pulsedisconnect(void);
+static int pulsereq(uint32_t cmd, const uint8_t *b, size_t blen, uint8_t *resp, size_t rlen);
+static int readsysfs(const char *base, const char *entry);
+static int recvbuf(void *buf, size_t len);
+static void regglob(void *d, struct wl_registry *r, uint32_t n, const char *i, uint32_t v);
+static void regremove(void *d, struct wl_registry *r, uint32_t n);
+static void setwidth(int w);
 static void setup(void);
-static void show_osd(int type);
-static void sig_handler(int sig);
-static uint32_t unpack_be32(const uint8_t *p);
-static void update_power(void);
-static void update_sysfs(void);
-static void update_volume(void);
-static void update_wifi_ssid(const char *station_path);
+static void showosd(int type);
+static void sighandler(int sig);
+static uint32_t unpackbe32(const uint8_t *p);
+static void updatepower(void);
+static void updatesysfs(void);
+static void updatevolume(void);
+static void updatewifissid(const char *stationpath);
 static void usage(void);
 
-const struct wl_interface xdg_popup_interface;
-
-static const uint8_t font_data[95][120] = {
+static const uint8_t fontdata[95][120] = {
 	{0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},
 	{0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,7,241,248,15,0,0,0,0,5,224,241,7,0,0,0,0,4,206,221,5,0,0,0,0,2,188,202,3,0,0,0,0,0,170,184,1,0,0,0,0,0,151,166,0,0,0,0,0,0,5,6,0,0,0,0,0,2,145,157,3,0,0,0,0,3,183,197,4,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},
 	{0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,24,248,109,93,250,38,0,0,6,228,73,59,238,10,0,0,3,191,40,26,204,4,0,0,0,59,6,3,63,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},
@@ -218,20 +222,30 @@ static const double subpix[4][2] = {
 	{ 0.25, 0.75 }, { 0.75, 0.75 }
 };
 
-static const uint32_t corner_anchors[4] = {
+static const struct testnotification testnotifications[] = {
+	{ "bt",      ICON_BLUETOOTH, 0, "A8Pro 90% connected" },
+	{ "btoff",   ICON_BLUETOOTH, 1, "A8Pro disconnected" },
+	{ "wifi",    ICON_WIFI,      0, "RT-5GPON-A11E connected" },
+	{ "wifioff", ICON_WIFI,      1, "RT-5GPON-A11E disconnected" },
+	{ "batchg",  ICON_BATTERY,   0, "74% charging" },
+	{ "batdis",  ICON_BATTERY,   1, "74% discharging" }
+};
+
+static const uint32_t corneranchors[4] = {
 	ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT,
 	ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT,
 	ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM | ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT,
 	ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT
 };
 
-static const struct zwlr_layer_surface_v1_listener ls_l = {
-	.configure = ls_cfg,
-	.closed = ls_closed
+static const struct zwlr_layer_surface_v1_listener lsl = {
+	.configure = lscfg,
+	.closed = lsclosed
 };
-static const struct wl_registry_listener reg_l = {
-	.global = reg_glob,
-	.global_remove = reg_remove
+
+static const struct wl_registry_listener regl = {
+	.global = regglob,
+	.global_remove = regremove
 };
 
 static struct wl_display *dpy;
@@ -243,55 +257,57 @@ static struct zwlr_layer_shell_v1 *shell;
 static struct wl_surface *surf;
 static struct zwlr_layer_surface_v1 *ls;
 static struct wl_buffer *buf;
-static uint32_t *pixel_data;
-static uint32_t output_names[16];
-static uint32_t pulse_tag;
+static uint32_t *pixeldata;
+static uint32_t outputnames[16];
+static uint32_t pulsetag;
 static char *argv0;
-static char cur_sink_desc[64];
-static char cur_sink_name[64];
-static char last_wifi_ssid[64];
-static char notify_text[128];
+static char cursinkdesc[64];
+static char cursinkname[64];
+static char lastwifissid[64];
+static char notifytext[128];
 static sd_bus *bus;
-static int current_width;
-static int cur_ac = -1;
-static int cur_bat = -1;
-static int cur_bright = -1;
-static int cur_mute;
-static int cur_vol = -1;
+static int curwidth;
+static int curac = -1;
+static int curbat = -1;
+static int curbright = -1;
+static int curmute;
+static int curvol = -1;
 static int configured;
 static int initialized;
-static int notify_disconnected;
-static int notify_icon;
-static int osd_type = OSD_VOLUME;
-static int output_count;
-static int netlink_fd = -1;
-static int pulse_fd = -1;
-static int selected_corner;
-static int timer_fd = -1;
+static int notifydisconnected;
+static int notifyicon;
+static int osdtype = OSD_VOLUME;
+static int outputcount;
+static int netlinkfd = -1;
+static int pulsefd = -1;
+static int curcorner;
+static int timerfd = -1;
 static int visible;
 static volatile sig_atomic_t running = 1;
 
+const struct wl_interface xdg_popup_interface;
+
 static void
-arm_timer(int seconds)
+armtimer(int seconds)
 {
 	struct itimerspec its;
 
-	if (timer_fd < 0)
+	if (timerfd < 0)
 		return;
 	memset(&its, 0, sizeof(its));
 	its.it_value.tv_sec = seconds;
-	timerfd_settime(timer_fd, 0, &its, NULL);
+	timerfd_settime(timerfd, 0, &its, NULL);
 }
 
 static void
-blend_pixel(int x, int y, uint32_t c, int a)
+blendpixel(int x, int y, uint32_t c, int a)
 {
 	uint32_t bg, *p;
 	int fa, ia, s;
 
-	if (x < 0 || x >= current_width || y < 0 || y >= popup_height || a <= 0)
+	if (x < 0 || x >= curwidth || y < 0 || y >= POPUPHEIGHT || a <= 0)
 		return;
-	p = pixel_data + y * current_width + x;
+	p = pixeldata + y * curwidth + x;
 	if ((fa = (((c >> 24) & 0xff) * (a > 255 ? 255 : a)) / 255) >= 255) {
 		*p = c;
 		return;
@@ -306,22 +322,43 @@ blend_pixel(int x, int y, uint32_t c, int a)
 }
 
 static int
-bluez_prop_cb(sd_bus_message *m, void *userdata, sd_bus_error *ret_error)
+bluezbattery(const char *sinkname)
 {
-	const char *alias_name, *iface, *path, *prop;
+	char mac[32], path[64];
+	const char *p;
+	uint8_t pct;
+	int i;
+
+	if (strncmp(sinkname, "bluez_output.", 13) || !bus)
+		return -1;
+	p = sinkname + 13;
+	for (i = 0; p[i] && p[i] != '.' && i < 31; i++)
+		mac[i] = p[i];
+	mac[i] = '\0';
+	snprintf(path, sizeof(path), "/org/bluez/hci0/dev_%s", mac);
+	pct = 0;
+	if (sd_bus_get_property_trivial(bus, "org.bluez", path, "org.bluez.Battery1", "Percentage", NULL, 'y', &pct) >= 0 && pct <= 100)
+		return (int)pct;
+	return -1;
+}
+
+static int
+bluezpropcb(sd_bus_message *m, void *userdata, sd_bus_error *reterror)
+{
+	const char *aliasname, *iface, *path, *prop;
 	char *alias;
 	int bval, connected, r;
 	uint8_t pct;
 
 	(void)userdata;
-	(void)ret_error;
-	if (sd_bus_message_read(m, "s", &iface) < 0 || strcmp(iface, "org.bluez.Device1") != 0)
+	(void)reterror;
+	if (sd_bus_message_read(m, "s", &iface) < 0 || strcmp(iface, "org.bluez.Device1"))
 		return 0;
 	if (sd_bus_message_enter_container(m, SD_BUS_TYPE_ARRAY, "{sv}") < 0)
 		return 0;
 	connected = -1;
 	while (sd_bus_message_enter_container(m, SD_BUS_TYPE_DICT_ENTRY, "sv") > 0) {
-		if (sd_bus_message_read(m, "s", &prop) < 0 || strcmp(prop, "Connected") != 0) {
+		if (sd_bus_message_read(m, "s", &prop) < 0 || strcmp(prop, "Connected")) {
 			sd_bus_message_skip(m, "v");
 			sd_bus_message_exit_container(m);
 			continue;
@@ -341,29 +378,29 @@ bluez_prop_cb(sd_bus_message *m, void *userdata, sd_bus_error *ret_error)
 	path = sd_bus_message_get_path(m);
 	alias = NULL;
 	sd_bus_get_property_string(bus, "org.bluez", path, "org.bluez.Device1", "Alias", NULL, &alias);
-	alias_name = alias ? alias : "Device";
+	aliasname = alias ? alias : "Device";
 
 	if (connected) {
 		pct = 0;
 		r = sd_bus_get_property_trivial(bus, "org.bluez", path, "org.bluez.Battery1", "Percentage", NULL, 'y', &pct);
 		if (r >= 0 && pct <= 100)
-			snprintf(notify_text, sizeof(notify_text), "%s %u%% connected", alias_name, (unsigned int)pct);
+			snprintf(notifytext, sizeof(notifytext), "%s %u%% connected", aliasname, (unsigned int)pct);
 		else
-			snprintf(notify_text, sizeof(notify_text), "%s connected", alias_name);
-		notify_disconnected = 0;
+			snprintf(notifytext, sizeof(notifytext), "%s connected", aliasname);
+		notifydisconnected = 0;
 	} else {
-		snprintf(notify_text, sizeof(notify_text), "%s disconnected", alias_name);
-		notify_disconnected = 1;
+		snprintf(notifytext, sizeof(notifytext), "%s disconnected", aliasname);
+		notifydisconnected = 1;
 	}
 	free(alias);
 
-	notify_icon = ICON_BLUETOOTH;
-	show_osd(OSD_NOTIFICATION);
+	notifyicon = ICON_BLUETOOTH;
+	showosd(OSD_NOTIFICATION);
 	return 0;
 }
 
 static double
-box_dist(double px, double py, double cx, double cy, double rx, double ry, double r)
+boxdist(double px, double py, double cx, double cy, double rx, double ry, double r)
 {
 	double qx, qy;
 
@@ -379,18 +416,18 @@ cleanup(void)
 		sd_bus_flush_close_unref(bus);
 		bus = NULL;
 	}
-	pulse_disconnect();
-	if (timer_fd >= 0)
-		close(timer_fd);
-	if (netlink_fd >= 0)
-		close(netlink_fd);
+	pulsedisconnect();
+	if (timerfd >= 0)
+		close(timerfd);
+	if (netlinkfd >= 0)
+		close(netlinkfd);
 	if (buf)
 		wl_buffer_destroy(buf);
 	if (pool)
 		wl_shm_pool_destroy(pool);
-	if (pixel_data && pixel_data != MAP_FAILED)
-		munmap(pixel_data, MAX_WIDTH * popup_height * sizeof(uint32_t));
-	destroy_surface();
+	if (pixeldata && pixeldata != MAP_FAILED)
+		munmap(pixeldata, MAXWIDTH * POPUPHEIGHT * sizeof(*pixeldata));
+	destroysurface();
 	if (reg)
 		wl_registry_destroy(reg);
 	if (shm)
@@ -404,30 +441,30 @@ cleanup(void)
 }
 
 static void
-create_surface(void)
+createsurface(void)
 {
 	uint32_t a;
 
 	if (ls || !comp || !shell)
 		return;
-	a = corner_anchors[selected_corner];
+	a = corneranchors[curcorner];
 	surf = wl_compositor_create_surface(comp);
 	ls = zwlr_layer_shell_v1_get_layer_surface(shell, surf, NULL,
 	    ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "osd");
-	zwlr_layer_surface_v1_set_size(ls, current_width, popup_height);
+	zwlr_layer_surface_v1_set_size(ls, curwidth, POPUPHEIGHT);
 	zwlr_layer_surface_v1_set_anchor(ls, a);
 	zwlr_layer_surface_v1_set_margin(ls,
-	    (a & ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP) ? edge_margin : 0,
-	    (a & ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT) ? edge_margin : 0,
-	    (a & ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM) ? edge_margin : 0,
-	    (a & ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT) ? edge_margin : 0);
+	    (a & ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP) ? EDGEMARGIN : 0,
+	    (a & ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT) ? EDGEMARGIN : 0,
+	    (a & ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM) ? EDGEMARGIN : 0,
+	    (a & ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT) ? EDGEMARGIN : 0);
 	zwlr_layer_surface_v1_set_exclusive_zone(ls, -1);
-	zwlr_layer_surface_v1_add_listener(ls, &ls_l, NULL);
+	zwlr_layer_surface_v1_add_listener(ls, &lsl, NULL);
 	wl_surface_commit(surf);
 }
 
 static void
-destroy_surface(void)
+destroysurface(void)
 {
 	configured = 0;
 	visible = 0;
@@ -441,31 +478,15 @@ destroy_surface(void)
 	}
 }
 
-static void
-die(const char *fmt, ...)
-{
-	va_list ap;
-	int err = errno;
-
-	va_start(ap, fmt);
-	vfprintf(stderr, fmt, ap);
-	va_end(ap);
-	if (fmt[0] && fmt[strlen(fmt) - 1] == ':')
-		fprintf(stderr, " %s\n", strerror(err));
-	else
-		fputc('\n', stderr);
-	exit(1);
-}
-
 static int
-drain_buf(size_t len)
+drainbuf(size_t len)
 {
-	uint8_t buf[256];
+	uint8_t b[256];
 	size_t n;
 
 	while (len > 0) {
-		n = len < sizeof(buf) ? len : sizeof(buf);
-		if (recv_buf(buf, n) < 0)
+		n = len < sizeof(b) ? len : sizeof(b);
+		if (recvbuf(b, n) < 0)
 			return -1;
 		len -= n;
 	}
@@ -475,44 +496,39 @@ drain_buf(size_t len)
 static void
 draw(void)
 {
-	uint32_t border_col;
-	int bg_h, bg_w, bx, by;
+	uint32_t bordercol;
+	int bgh, bgw, bx, by;
 
 	if (!configured || !visible || !surf || !ls || !buf)
 		return;
-
-	border_col = (osd_type == OSD_VOLUME && cur_mute) ? color_disabled : color_accent;
-	bg_w = current_width - border_width * 2;
-	bg_h = popup_height - border_width * 2;
-	fill(0, 0, current_width, popup_height, border_col);
-	fill(border_width, border_width, bg_w, bg_h, color_bg);
-
-	bx = border_width + padding_x;
-	by = border_width + (bg_h - icon_size) / 2;
-
-	if (osd_type == OSD_NOTIFICATION)
-		draw_notification(bx, by, bg_h);
+	bordercol = (osdtype == OSD_VOLUME && curmute) ? COLORDISABLED : COLORACCENT;
+	bgw = curwidth - BORDERWIDTH * 2;
+	bgh = POPUPHEIGHT - BORDERWIDTH * 2;
+	fill(0, 0, curwidth, POPUPHEIGHT, bordercol);
+	fill(BORDERWIDTH, BORDERWIDTH, bgw, bgh, COLORBG);
+	bx = BORDERWIDTH + PADDINGX;
+	by = BORDERWIDTH + (bgh - ICONSIZE) / 2;
+	if (osdtype == OSD_NOTIFICATION)
+		drawnotification(bx, by, bgh);
 	else
-		draw_slider(bx, by, bg_h);
-
+		drawslider(bx, by, bgh);
 	wl_surface_attach(surf, buf, 0, 0);
-	wl_surface_damage(surf, 0, 0, current_width, popup_height);
+	wl_surface_damage(surf, 0, 0, curwidth, POPUPHEIGHT);
 	wl_surface_commit(surf);
 }
 
 static void
-draw_arc(double cx, double cy, double r, int arc, uint32_t c, double th)
+drawarc(double cx, double cy, double r, int arc, uint32_t c, double th)
 {
-	double a, da, dist, dt, max_a, min_a, px, py, x, y;
-	int x0, x1, y0, y1;
+	double a, da, dist, dt, maxa, mina, px, py;
+	int x, x0, x1, y, y0, y1;
 
-	min_a = (arc == 1) ? -0.55 : (arc == 2) ? -0.65 : -0.75;
-	max_a = -min_a;
+	mina = (arc == 1) ? -0.55 : (arc == 2) ? -0.65 : -0.75;
+	maxa = -mina;
 	x0 = (int)floor(cx);
 	x1 = (int)ceil(cx + r + th);
 	y0 = (int)floor(cy - r - th);
 	y1 = (int)ceil(cy + r + th);
-
 	for (y = y0; y <= y1; y++) {
 		for (x = x0; x <= x1; x++) {
 			px = x + 0.5;
@@ -522,17 +538,17 @@ draw_arc(double cx, double cy, double r, int arc, uint32_t c, double th)
 			if (dt > th + 0.5)
 				continue;
 			a = atan2(py - cy, px - cx);
-			da = (a < min_a) ? min_a - a : ((a > max_a) ? a - max_a : 0.0);
+			da = (a < mina) ? mina - a : ((a > maxa) ? a - maxa : 0.0);
 			if (da > 0.3)
 				continue;
-			blend_pixel((int)x, (int)y, c,
+			blendpixel(x, y, c,
 			    (int)((1.0 - dt / (th + 0.5)) * (1.0 - da / 0.3) * 255));
 		}
 	}
 }
 
 static void
-draw_backlight(int x, int y, uint32_t c)
+drawbacklight(int x, int y, uint32_t c)
 {
 	double cx, cy, d, r, x0, x1, y0, y1;
 	int i, px, py;
@@ -543,9 +559,9 @@ draw_backlight(int x, int y, uint32_t c)
 		for (px = x + 5; px <= x + 15; px++) {
 			d = hypot(px + 0.5 - cx, py + 0.5 - cy);
 			if (d < 4.0)
-				blend_pixel(px, py, c, 255);
+				blendpixel(px, py, c, 255);
 			else if (d < 5.0)
-				blend_pixel(px, py, c, (int)((5.0 - d) * 255));
+				blendpixel(px, py, c, (int)((5.0 - d) * 255));
 		}
 	}
 	r = 6.2;
@@ -553,7 +569,7 @@ draw_backlight(int x, int y, uint32_t c)
 		for (px = x + 3; px <= x + 17; px++) {
 			d = fabs(hypot(px + 0.5 - cx, py + 0.5 - cy) - r);
 			if (d < 0.6)
-				blend_pixel(px, py, c, (int)((1.0 - d / 0.6) * 180));
+				blendpixel(px, py, c, (int)((1.0 - d / 0.6) * 180));
 		}
 	}
 	for (i = 0; i < 8; i++) {
@@ -561,69 +577,69 @@ draw_backlight(int x, int y, uint32_t c)
 		y0 = cy + rays[i][1] * 7.5;
 		x1 = cx + rays[i][0] * 9.5;
 		y1 = cy + rays[i][1] * 9.5;
-		draw_line(x0, y0, x1, y1, c, 0.6);
+		drawline(x0, y0, x1, y1, c, 0.6);
 	}
 }
 
 static void
-draw_battery_icon(int x, int y, uint32_t c, int charging)
+drawbattery(int x, int y, uint32_t c, int charging)
 {
 	double bx1, d;
-	int bat, hits, in_bolt, in_fill, px, py, s;
+	int bat, hits, inbolt, infill, px, py, s;
 
-	bat = (cur_bat < 0) ? 75 : cur_bat;
+	bat = (curbat < 0) ? 75 : curbat;
 	bx1 = x + 2.0 + 0.182 * fmin(fmax(bat, 0.0), 100.0);
 	for (py = y + 2; py <= y + 18; py++) {
 		for (px = x; px <= x + 25; px++) {
-			d = box_dist(px + 0.5, py + 0.5, x + 11.1, y + 10.0, 8.7, 4.6, 1.6);
-			blend_pixel(px, py, c, (int)((1.3 - fabs(d)) * 255.0));
+			d = boxdist(px + 0.5, py + 0.5, x + 11.1, y + 10.0, 8.7, 4.6, 1.6);
+			blendpixel(px, py, c, (int)((1.3 - fabs(d)) * 255.0));
 
-			d = box_dist(px + 0.5, py + 0.5, x + 23.5, y + 10.0, 0.5, 1.4, 0.6);
-			blend_pixel(px, py, c, (int)((0.5 - d) * 255.0));
+			d = boxdist(px + 0.5, py + 0.5, x + 23.5, y + 10.0, 0.5, 1.4, 0.6);
+			blendpixel(px, py, c, (int)((0.5 - d) * 255.0));
 
 			if (px < x + 2 || px > x + 20 || py < y + 5 || py > y + 14 || (bx1 <= x + 2.0 && !charging))
 				continue;
 
 			hits = 0;
 			for (s = 0; s < 4; s++) {
-				in_fill = px + subpix[s][0] <= bx1;
-				in_bolt = charging && point_in_poly(px + subpix[s][0] - x, py + subpix[s][1] - y, bolt, 6);
-				if (in_fill != in_bolt)
+				infill = px + subpix[s][0] <= bx1;
+				inbolt = charging && inpoly(px + subpix[s][0] - x, py + subpix[s][1] - y, bolt, 6);
+				if (infill != inbolt)
 					hits++;
 			}
-			blend_pixel(px, py, c, hits * 64);
+			blendpixel(px, py, c, hits * 64);
 		}
 	}
 }
 
 static void
-draw_bluetooth(int x, int y, uint32_t c)
+drawbluetooth(int x, int y, uint32_t c)
 {
-	draw_line(x + 10.0, y + 2.0, x + 10.0, y + 18.0, c, 1.6);
-	draw_line(x + 10.0, y + 2.0, x + 14.5, y + 6.0, c, 1.6);
-	draw_line(x + 14.5, y + 6.0, x + 5.5, y + 14.0, c, 1.6);
-	draw_line(x + 5.5, y + 6.0, x + 14.5, y + 14.0, c, 1.6);
-	draw_line(x + 14.5, y + 14.0, x + 10.0, y + 18.0, c, 1.6);
+	drawline(x + 10.0, y + 2.0, x + 10.0, y + 18.0, c, 1.6);
+	drawline(x + 10.0, y + 2.0, x + 14.5, y + 6.0, c, 1.6);
+	drawline(x + 14.5, y + 6.0, x + 5.5, y + 14.0, c, 1.6);
+	drawline(x + 5.5, y + 6.0, x + 14.5, y + 14.0, c, 1.6);
+	drawline(x + 14.5, y + 14.0, x + 10.0, y + 18.0, c, 1.6);
 }
 
 static void
-draw_char(int x, int y, int ch, uint32_t c)
+drawchar(int x, int y, int ch, uint32_t c)
 {
 	int col, row;
 	uint8_t a;
 
 	ch = (ch >= 32 && ch <= 126) ? ch - 32 : 0;
-	for (row = 0; row < font_height; row++) {
-		for (col = 0; col < font_width; col++) {
-			a = font_data[ch][row * font_width + col];
+	for (row = 0; row < FONTHEIGHT; row++) {
+		for (col = 0; col < FONTWIDTH; col++) {
+			a = fontdata[ch][row * FONTWIDTH + col];
 			if (a)
-				blend_pixel(x + col, y + row, c, a);
+				blendpixel(x + col, y + row, c, a);
 		}
 	}
 }
 
 static void
-draw_line(double x0, double y0, double x1, double y1, uint32_t c, double th)
+drawline(double x0, double y0, double x1, double y1, uint32_t c, double th)
 {
 	double dx, dy, hw, l2, t;
 	int x, y;
@@ -632,129 +648,129 @@ draw_line(double x0, double y0, double x1, double y1, uint32_t c, double th)
 	dy = y1 - y0;
 	hw = th * 0.5 + 0.5;
 	l2 = dx * dx + dy * dy;
-
 	for (y = (int)(fmin(y0, y1) - th); y <= (int)(fmax(y0, y1) + th + 1.0); y++) {
 		for (x = (int)(fmin(x0, x1) - th); x <= (int)(fmax(x0, x1) + th + 1.0); x++) {
 			t = l2 <= 0.0001 ? 0.0 : fmin(fmax(((x + 0.5 - x0) * dx + (y + 0.5 - y0) * dy) / l2, 0.0), 1.0);
-			blend_pixel(x, y, c, (int)((hw - hypot(x + 0.5 - (x0 + t * dx), y + 0.5 - (y0 + t * dy))) * 255.0));
+			blendpixel(x, y, c, (int)((hw - hypot(x + 0.5 - (x0 + t * dx), y + 0.5 - (y0 + t * dy))) * 255.0));
 		}
 	}
 }
 
 static void
-draw_notification(int bx, int by, int bg_h)
+drawnotification(int bx, int by, int bgh)
 {
 	uint32_t col;
 	int isz, tx, ty;
 
-	col = notify_disconnected ? color_disabled : color_text;
-	if (notify_icon == ICON_BLUETOOTH)
-		draw_bluetooth(bx, by, col);
-	else if (notify_icon == ICON_WIFI)
-		draw_wifi(bx, by, col, notify_disconnected);
+	col = notifydisconnected ? COLORDISABLED : COLORTEXT;
+	if (notifyicon == ICON_BLUETOOTH)
+		drawbluetooth(bx, by, col);
+	else if (notifyicon == ICON_WIFI)
+		drawwifi(bx, by, col, notifydisconnected);
 	else
-		draw_battery_icon(bx, by, col, !notify_disconnected);
+		drawbattery(bx, by, col, !notifydisconnected);
 
-	isz = (notify_icon == ICON_BATTERY) ? icon_size * 5 / 4 : icon_size;
-	tx = bx + isz + spacing;
-	ty = border_width + (bg_h - font_height) / 2;
-	draw_string(tx, ty, notify_text, color_text);
+	isz = (notifyicon == ICON_BATTERY) ? ICONSIZE * 5 / 4 : ICONSIZE;
+	tx = bx + isz + SPACING;
+	ty = BORDERWIDTH + (bgh - FONTHEIGHT) / 2;
+	drawstring(tx, ty, notifytext, COLORTEXT);
 }
 
 static void
-draw_slider(int bx, int by, int bg_h)
+drawslider(int bx, int by, int bgh)
 {
 	const char *text;
 	char s[8];
-	uint32_t col, text_col;
-	int active_sq, i, muted, pct, rem, sq_x, sx, total_sq, tx, ty;
+	uint32_t col, textcol;
+	int activesq, i, muted, pct, rem, sqx, sx, totalsq, tx, ty;
 
-	muted = (osd_type == OSD_VOLUME && cur_mute);
-	text_col = muted ? color_disabled : color_text;
-	if (osd_type == OSD_VOLUME)
-		draw_volume(bx, by, text_col);
+	muted = (osdtype == OSD_VOLUME && curmute);
+	textcol = muted ? COLORDISABLED : COLORTEXT;
+	if (osdtype == OSD_VOLUME)
+		drawvolume(bx, by, textcol);
 	else
-		draw_backlight(bx, by, color_text);
+		drawbacklight(bx, by, COLORTEXT);
 
-	pct = (osd_type == OSD_VOLUME) ? cur_vol : cur_bright;
+	pct = (osdtype == OSD_VOLUME) ? curvol : curbright;
 	if (pct < 0)
 		pct = 0;
 	if (pct > 100)
 		pct = 100;
 
-	sx = bx + icon_size + spacing;
-	rem = (100 % step_percentage != 0);
-	total_sq = 100 / step_percentage + rem;
-	active_sq = (pct + step_percentage - 1) / step_percentage;
-	if (active_sq > total_sq)
-		active_sq = total_sq;
+	sx = bx + ICONSIZE + SPACING;
+	rem = (100 % STEPPERCENT != 0);
+	totalsq = 100 / STEPPERCENT + rem;
+	activesq = (pct + STEPPERCENT - 1) / STEPPERCENT;
+	if (activesq > totalsq)
+		activesq = totalsq;
 
-	for (i = 0; i < total_sq; i++) {
+	for (i = 0; i < totalsq; i++) {
 		if (muted)
-			col = color_disabled;
+			col = COLORDISABLED;
 		else
-			col = (i < active_sq) ? color_accent : color_inactive_accent;
-		sq_x = sx + i * (square_width + square_gap);
-		fill(sq_x, border_width + (bg_h - square_height) / 2, square_width,
-		    square_height, col);
+			col = (i < activesq) ? COLORACCENT : COLORINACTIVEACCENT;
+		sqx = sx + i * (SQUAREWIDTH + SQUAREGAP);
+		fill(sqx, BORDERWIDTH + (bgh - SQUAREHEIGHT) / 2, SQUAREWIDTH,
+		    SQUAREHEIGHT, col);
 	}
 
-	tx = sx + total_sq * (square_width + square_gap) - square_gap + spacing;
-	ty = border_width + (bg_h - font_height) / 2;
+	tx = sx + totalsq * (SQUAREWIDTH + SQUAREGAP) - SQUAREGAP + SPACING;
+	ty = BORDERWIDTH + (bgh - FONTHEIGHT) / 2;
 	if (muted) {
 		text = "mute";
 	} else {
 		snprintf(s, sizeof(s), "%3d%%", pct);
 		text = s;
 	}
-	draw_string(tx, ty, text, text_col);
+	drawstring(tx, ty, text, textcol);
 }
 
 static void
-draw_string(int x, int y, const char *s, uint32_t c)
+drawstring(int x, int y, const char *s, uint32_t c)
 {
 	while (*s) {
-		draw_char(x, y, (unsigned char)*s, c);
-		x += font_width;
+		drawchar(x, y, (unsigned char)*s, c);
+		x += FONTWIDTH;
 		s++;
 	}
 }
 
 static void
-draw_volume(int x, int y, uint32_t c)
+drawvolume(int x, int y, uint32_t c)
 {
 	double cx, cy, d;
-	int i, p_x, p_y;
+	int i, px, py;
 
-	for (p_y = y + 3; p_y <= y + 17; p_y++) {
-		for (p_x = x + 1; p_x <= x + 8; p_x++) {
+	for (py = y + 3; py <= y + 17; py++) {
+		for (px = x + 1; px <= x + 8; px++) {
 			d = 0.0;
-			for (i = 0; i < 4; i++)
-				if (point_in_poly(p_x + subpix[i][0] - x, p_y + subpix[i][1] - y, spk, 6))
+			for (i = 0; i < 4; i++) {
+				if (inpoly(px + subpix[i][0] - x, py + subpix[i][1] - y, spk, 6))
 					d += 0.25;
+			}
 			if (d > 0.0)
-				blend_pixel(p_x, p_y, c, (int)(d * 255));
+				blendpixel(px, py, c, (int)(d * 255));
 		}
 	}
 
-	if (cur_mute) {
-		draw_line(x + 9.5, y + 6.5, x + 16.5, y + 13.5, c, 0.9);
-		draw_line(x + 16.5, y + 6.5, x + 9.5, y + 13.5, c, 0.9);
+	if (curmute) {
+		drawline(x + 9.5, y + 6.5, x + 16.5, y + 13.5, c, 0.9);
+		drawline(x + 16.5, y + 6.5, x + 9.5, y + 13.5, c, 0.9);
 		return;
 	}
 
 	cx = x + 6.0;
 	cy = y + 10.0;
-	if (cur_vol > 0)
-		draw_arc(cx, cy, 4.8, 1, c, 0.7);
-	if (cur_vol > 33)
-		draw_arc(cx, cy, 8.2, 2, c, 0.7);
-	if (cur_vol > 66)
-		draw_arc(cx, cy, 11.6, 3, c, 0.7);
+	if (curvol > 0)
+		drawarc(cx, cy, 4.8, 1, c, 0.7);
+	if (curvol > 33)
+		drawarc(cx, cy, 8.2, 2, c, 0.7);
+	if (curvol > 66)
+		drawarc(cx, cy, 11.6, 3, c, 0.7);
 }
 
 static void
-draw_wifi(int x, int y, uint32_t c, int disconnected)
+drawwifi(int x, int y, uint32_t c, int disconnected)
 {
 	double cx, cy, d, dx, dy, hw, r;
 	int i, px, py;
@@ -767,7 +783,7 @@ draw_wifi(int x, int y, uint32_t c, int disconnected)
 			dy = py + 0.5 - cy;
 			d = hypot(dx, dy);
 			if (d <= 2.0)
-				blend_pixel(px, py, c, (int)((1.8 - d) * 255.0));
+				blendpixel(px, py, c, (int)((1.8 - d) * 255.0));
 		}
 	}
 
@@ -781,13 +797,13 @@ draw_wifi(int x, int y, uint32_t c, int disconnected)
 				if (dy >= 0.0 || fabs(dx) > -dy)
 					continue;
 				d = fabs(hypot(dx, dy) - r);
-				blend_pixel(px, py, c, (int)((hw - d) * 255.0));
+				blendpixel(px, py, c, (int)((hw - d) * 255.0));
 			}
 		}
 	}
 
 	if (disconnected)
-		draw_line(x + 4.0, y + 16.4, x + 16.0, y + 4.4, c, 1.8);
+		drawline(x + 4.0, y + 16.4, x + 16.0, y + 4.4, c, 1.8);
 }
 
 static void
@@ -803,145 +819,35 @@ fill(int x, int y, int rw, int rh, uint32_t col)
 		rh += y;
 		y = 0;
 	}
-	if (x + rw > current_width)
-		rw = current_width - x;
-	if (y + rh > popup_height)
-		rh = popup_height - y;
+	if (x + rw > curwidth)
+		rw = curwidth - x;
+	if (y + rh > POPUPHEIGHT)
+		rh = POPUPHEIGHT - y;
 	if (rw <= 0 || rh <= 0)
 		return;
 
-	for (j = 0; j < rh; j++)
+	for (j = 0; j < rh; j++) {
 		for (i = 0; i < rw; i++)
-			pixel_data[(y + j) * current_width + (x + i)] = col;
-}
-
-static int
-get_bluez_battery(const char *sink_name)
-{
-	char mac[32], path[64];
-	const char *p;
-	uint8_t pct;
-	int i;
-
-	if (strncmp(sink_name, "bluez_output.", 13) != 0 || !bus)
-		return -1;
-	p = sink_name + 13;
-	for (i = 0; p[i] && p[i] != '.' && i < 31; i++)
-		mac[i] = p[i];
-	mac[i] = '\0';
-	snprintf(path, sizeof(path), "/org/bluez/hci0/dev_%s", mac);
-	pct = 0;
-	if (sd_bus_get_property_trivial(bus, "org.bluez", path, "org.bluez.Battery1", "Percentage", NULL, 'y', &pct) >= 0 && pct <= 100)
-		return (int)pct;
-	return -1;
+			pixeldata[(y + j) * curwidth + (x + i)] = col;
+	}
 }
 
 static void
-hide_osd(void)
+hideosd(void)
 {
 	if (!visible)
 		return;
 	visible = 0;
 	if (surf && configured && buf) {
-		fill(0, 0, current_width, popup_height, 0);
+		fill(0, 0, curwidth, POPUPHEIGHT, 0);
 		wl_surface_attach(surf, buf, 0, 0);
-		wl_surface_damage(surf, 0, 0, current_width, popup_height);
+		wl_surface_damage(surf, 0, 0, curwidth, POPUPHEIGHT);
 		wl_surface_commit(surf);
 	}
 }
 
 static int
-iwd_prop_cb(sd_bus_message *m, void *userdata, sd_bus_error *ret_error)
-{
-	const char *iface, *path, *prop, *val;
-	char state[32];
-
-	(void)userdata;
-	(void)ret_error;
-	if (sd_bus_message_read(m, "s", &iface) < 0 || strcmp(iface, "net.connman.iwd.Station") != 0)
-		return 0;
-	if (sd_bus_message_enter_container(m, SD_BUS_TYPE_ARRAY, "{sv}") < 0)
-		return 0;
-	state[0] = '\0';
-	while (sd_bus_message_enter_container(m, SD_BUS_TYPE_DICT_ENTRY, "sv") > 0) {
-		if (sd_bus_message_read(m, "s", &prop) < 0 || strcmp(prop, "State") != 0) {
-			sd_bus_message_skip(m, "v");
-			sd_bus_message_exit_container(m);
-			continue;
-		}
-		if (sd_bus_message_enter_container(m, SD_BUS_TYPE_VARIANT, "s") >= 0) {
-			if (sd_bus_message_read(m, "s", &val) >= 0)
-				snprintf(state, sizeof(state), "%s", val);
-			sd_bus_message_exit_container(m);
-		}
-		sd_bus_message_exit_container(m);
-	}
-	sd_bus_message_exit_container(m);
-
-	if (!state[0])
-		return 0;
-
-	path = sd_bus_message_get_path(m);
-	notify_icon = ICON_WIFI;
-	if (!strcmp(state, "connected")) {
-		update_wifi_ssid(path);
-		notify_disconnected = 0;
-		snprintf(notify_text, sizeof(notify_text), "%s connected",
-		    last_wifi_ssid[0] ? last_wifi_ssid : "WiFi");
-		show_osd(OSD_NOTIFICATION);
-	} else if (!strcmp(state, "disconnected")) {
-		notify_disconnected = 1;
-		snprintf(notify_text, sizeof(notify_text), "%s disconnected",
-		    last_wifi_ssid[0] ? last_wifi_ssid : "WiFi");
-		show_osd(OSD_NOTIFICATION);
-	}
-	return 0;
-}
-
-static void
-ls_cfg(void *d, struct zwlr_layer_surface_v1 *s, uint32_t serial, uint32_t w, uint32_t h)
-{
-	(void)d;
-	(void)w;
-	(void)h;
-	zwlr_layer_surface_v1_ack_configure(s, serial);
-	configured = 1;
-	if (visible)
-		draw();
-}
-
-static void
-ls_closed(void *d, struct zwlr_layer_surface_v1 *s)
-{
-	(void)d;
-	(void)s;
-	destroy_surface();
-}
-
-static void
-pack_be32(uint8_t *p, uint32_t v)
-{
-	p[0] = (v >> 24) & 0xff;
-	p[1] = (v >> 16) & 0xff;
-	p[2] = (v >> 8) & 0xff;
-	p[3] = v & 0xff;
-}
-
-static int
-parse_pct(const char *s)
-{
-	char *end;
-	long val;
-
-	errno = 0;
-	val = strtol(s, &end, 10);
-	if (errno || end == s || *end != '\0' || val < 0 || val > 100)
-		die("invalid percentage: %s", s);
-	return (int)val;
-}
-
-static int
-point_in_poly(double px, double py, const double pts[][2], int n)
+inpoly(double px, double py, const double pts[][2], int n)
 {
 	double x0, x1, y0, y1;
 	int c, i, j;
@@ -962,7 +868,97 @@ point_in_poly(double px, double py, const double pts[][2], int n)
 }
 
 static int
-pulse_connect(void)
+iwdpropcb(sd_bus_message *m, void *userdata, sd_bus_error *reterror)
+{
+	const char *iface, *path, *prop, *val;
+	char state[32];
+
+	(void)userdata;
+	(void)reterror;
+	if (sd_bus_message_read(m, "s", &iface) < 0 || strcmp(iface, "net.connman.iwd.Station"))
+		return 0;
+	if (sd_bus_message_enter_container(m, SD_BUS_TYPE_ARRAY, "{sv}") < 0)
+		return 0;
+	state[0] = '\0';
+	while (sd_bus_message_enter_container(m, SD_BUS_TYPE_DICT_ENTRY, "sv") > 0) {
+		if (sd_bus_message_read(m, "s", &prop) < 0 || strcmp(prop, "State")) {
+			sd_bus_message_skip(m, "v");
+			sd_bus_message_exit_container(m);
+			continue;
+		}
+		if (sd_bus_message_enter_container(m, SD_BUS_TYPE_VARIANT, "s") >= 0) {
+			if (sd_bus_message_read(m, "s", &val) >= 0)
+				snprintf(state, sizeof(state), "%s", val);
+			sd_bus_message_exit_container(m);
+		}
+		sd_bus_message_exit_container(m);
+	}
+	sd_bus_message_exit_container(m);
+
+	if (!state[0])
+		return 0;
+
+	path = sd_bus_message_get_path(m);
+	notifyicon = ICON_WIFI;
+	if (!strcmp(state, "connected")) {
+		updatewifissid(path);
+		notifydisconnected = 0;
+		snprintf(notifytext, sizeof(notifytext), "%s connected",
+		    lastwifissid[0] ? lastwifissid : "WiFi");
+		showosd(OSD_NOTIFICATION);
+	} else if (!strcmp(state, "disconnected")) {
+		notifydisconnected = 1;
+		snprintf(notifytext, sizeof(notifytext), "%s disconnected",
+		    lastwifissid[0] ? lastwifissid : "WiFi");
+		showosd(OSD_NOTIFICATION);
+	}
+	return 0;
+}
+
+static void
+lscfg(void *d, struct zwlr_layer_surface_v1 *s, uint32_t serial, uint32_t w, uint32_t h)
+{
+	(void)d;
+	(void)w;
+	(void)h;
+	zwlr_layer_surface_v1_ack_configure(s, serial);
+	configured = 1;
+	if (visible)
+		draw();
+}
+
+static void
+lsclosed(void *d, struct zwlr_layer_surface_v1 *s)
+{
+	(void)d;
+	(void)s;
+	destroysurface();
+}
+
+static void
+packbe32(uint8_t *p, uint32_t v)
+{
+	p[0] = (v >> 24) & 0xff;
+	p[1] = (v >> 16) & 0xff;
+	p[2] = (v >> 8) & 0xff;
+	p[3] = v & 0xff;
+}
+
+static int
+parsepct(const char *s)
+{
+	char *end;
+	long val;
+
+	errno = 0;
+	val = strtol(s, &end, 10);
+	if (errno || end == s || *end != '\0' || val < 0 || val > 100)
+		errx(1, "invalid percentage: %s", s);
+	return (int)val;
+}
+
+static int
+pulseconnect(void)
 {
 	struct passwd *pw;
 	struct sockaddr_un sa;
@@ -972,7 +968,7 @@ pulse_connect(void)
 	char path[256];
 	int fd, n, off;
 
-	pulse_disconnect();
+	pulsedisconnect();
 	if (!(home = getenv("HOME"))) {
 		if ((pw = getpwuid(getuid())))
 			home = pw->pw_dir;
@@ -980,14 +976,14 @@ pulse_connect(void)
 	if (!home)
 		return -1;
 
-	snprintf(path, sizeof(path), pulse_cookie, home);
+	snprintf(path, sizeof(path), PULSECOOKIE, home);
 	if ((fd = open(path, O_RDONLY | O_CLOEXEC)) < 0)
 		return -1;
 	memset(body, 0, sizeof(body));
 	body[0] = 'L';
-	pack_be32(body + 1, 35);
+	packbe32(body + 1, 35);
 	body[5] = 'x';
-	pack_be32(body + 6, 256);
+	packbe32(body + 6, 256);
 	off = 0;
 	while (off < 256) {
 		n = read(fd, body + 10 + off, 256 - off);
@@ -1003,25 +999,28 @@ pulse_connect(void)
 
 	memset(&sa, 0, sizeof(sa));
 	sa.sun_family = AF_UNIX;
-	snprintf(sa.sun_path, sizeof(sa.sun_path), pulse_path, (unsigned int)getuid());
+	snprintf(sa.sun_path, sizeof(sa.sun_path), PULSEPATH, (unsigned int)getuid());
 
-	if ((pulse_fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0)) < 0)
+	if ((pulsefd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0)) < 0)
 		return -1;
 
 	tv.tv_sec = 0;
 	tv.tv_usec = 100000;
-	setsockopt(pulse_fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+	setsockopt(pulsefd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
 
-	if (connect(pulse_fd, (struct sockaddr *)&sa, sizeof(sa)) < 0) {
-		pulse_disconnect();
+	if (connect(pulsefd, (struct sockaddr *)&sa, sizeof(sa)) < 0) {
+		pulsedisconnect();
 		return -1;
 	}
 
-	pulse_tag = 0;
-	if (pulse_req(PA_CMD_AUTH, body, sizeof(body), resp, sizeof(resp)) < 0 ||
-	    pulse_req(PA_CMD_SET_CLIENT_NAME, (const uint8_t *)"Ptapplication.name\0L\0\0\0\4x\0\0\0\4osd\0N", 34, resp, sizeof(resp)) < 0 ||
-	    pulse_req(PA_CMD_SUBSCRIBE, (const uint8_t *)"L\0\0\x02\xff", 5, resp, sizeof(resp)) < 0) {
-		pulse_disconnect();
+	pulsetag = 0;
+	if (pulsereq(PA_CMD_AUTH, body, sizeof(body), resp, sizeof(resp)) < 0 ||
+	    pulsereq(PA_CMD_SET_CLIENT_NAME,
+	        (const uint8_t *)"Ptapplication.name\0L\0\0\0\4x\0\0\0\4osd\0N",
+	        34, resp, sizeof(resp)) < 0 ||
+	    pulsereq(PA_CMD_SUBSCRIBE, (const uint8_t *)"L\0\0\x02\xff", 5,
+	        resp, sizeof(resp)) < 0) {
+		pulsedisconnect();
 		return -1;
 	}
 
@@ -1029,50 +1028,50 @@ pulse_connect(void)
 }
 
 static void
-pulse_disconnect(void)
+pulsedisconnect(void)
 {
-	if (pulse_fd >= 0)
-		close(pulse_fd);
-	pulse_fd = -1;
+	if (pulsefd >= 0)
+		close(pulsefd);
+	pulsefd = -1;
 }
 
 static int
-pulse_req(uint32_t cmd, const uint8_t *b, size_t blen, uint8_t *resp, size_t rlen)
+pulsereq(uint32_t cmd, const uint8_t *b, size_t blen, uint8_t *resp, size_t rlen)
 {
 	uint8_t buf[512];
 	uint32_t len, tag;
 
-	if (pulse_fd < 0 || blen > sizeof(buf) - 30)
+	if (pulsefd < 0 || blen > sizeof(buf) - 30)
 		return -1;
 
-	tag = pulse_tag++;
+	tag = pulsetag++;
 	len = 10 + blen;
 
 	memset(buf, 0, 20);
-	pack_be32(buf, len);
+	packbe32(buf, len);
 	memset(buf + 4, 0xff, 4);
 
 	buf[20] = 'L';
-	pack_be32(buf + 21, cmd);
+	packbe32(buf + 21, cmd);
 	buf[25] = 'L';
-	pack_be32(buf + 26, tag);
+	packbe32(buf + 26, tag);
 
 	if (blen)
 		memcpy(buf + 30, b, blen);
 
-	if (send(pulse_fd, buf, 20 + len, MSG_NOSIGNAL) != (ssize_t)(20 + len))
+	if (send(pulsefd, buf, 20 + len, MSG_NOSIGNAL) != (ssize_t)(20 + len))
 		return -1;
 
 	for (;;) {
-		if (recv_buf(resp, 20) < 0)
+		if (recvbuf(resp, 20) < 0)
 			return -1;
-		len = unpack_be32(resp);
-		if (recv_buf(resp, len < rlen ? len : rlen) < 0)
+		len = unpackbe32(resp);
+		if (recvbuf(resp, len < rlen ? len : rlen) < 0)
 			return -1;
-		if (len > rlen && drain_buf(len - rlen) < 0)
+		if (len > rlen && drainbuf(len - rlen) < 0)
 			return -1;
-		if (len >= 10 && resp[0] == 'L' && resp[5] == 'L' && unpack_be32(resp + 6) == tag) {
-			if (unpack_be32(resp + 1) == 2)
+		if (len >= 10 && resp[0] == 'L' && resp[5] == 'L' && unpackbe32(resp + 6) == tag) {
+			if (unpackbe32(resp + 1) == 2)
 				return (int)(len < rlen ? len : rlen);
 			return -1;
 		}
@@ -1080,7 +1079,7 @@ pulse_req(uint32_t cmd, const uint8_t *b, size_t blen, uint8_t *resp, size_t rle
 }
 
 static int
-read_sysfs(const char *base, const char *entry)
+readsysfs(const char *base, const char *entry)
 {
 	char *end;
 	char b[32], p[128];
@@ -1107,14 +1106,14 @@ read_sysfs(const char *base, const char *entry)
 }
 
 static int
-recv_buf(void *buf, size_t len)
+recvbuf(void *buf, size_t len)
 {
 	size_t off;
 	ssize_t n;
 
 	off = 0;
 	while (off < len) {
-		n = recv(pulse_fd, (char *)buf + off, len - off, 0);
+		n = recv(pulsefd, (char *)buf + off, len - off, 0);
 		if (n < 0 && errno == EINTR)
 			continue;
 		if (n <= 0)
@@ -1125,7 +1124,7 @@ recv_buf(void *buf, size_t len)
 }
 
 static void
-reg_glob(void *d, struct wl_registry *r, uint32_t n, const char *i, uint32_t v)
+regglob(void *d, struct wl_registry *r, uint32_t n, const char *i, uint32_t v)
 {
 	(void)d;
 	(void)v;
@@ -1136,43 +1135,43 @@ reg_glob(void *d, struct wl_registry *r, uint32_t n, const char *i, uint32_t v)
 	} else if (!strcmp(i, zwlr_layer_shell_v1_interface.name)) {
 		shell = wl_registry_bind(r, n, &zwlr_layer_shell_v1_interface, 1);
 	} else if (!strcmp(i, wl_output_interface.name)) {
-		if (output_count < (int)LEN(output_names))
-			output_names[output_count++] = n;
+		if (outputcount < (int)LEN(outputnames))
+			outputnames[outputcount++] = n;
 		if (!ls)
-			create_surface();
+			createsurface();
 	}
 }
 
 static void
-reg_remove(void *d, struct wl_registry *r, uint32_t n)
+regremove(void *d, struct wl_registry *r, uint32_t n)
 {
 	int i;
 
 	(void)d;
 	(void)r;
-	for (i = 0; i < output_count; i++) {
-		if (output_names[i] == n) {
-			output_count--;
-			output_names[i] = output_names[output_count];
+	for (i = 0; i < outputcount; i++) {
+		if (outputnames[i] == n) {
+			outputcount--;
+			outputnames[i] = outputnames[outputcount];
 			break;
 		}
 	}
-	if (!output_count && ls)
-		destroy_surface();
+	if (!outputcount && ls)
+		destroysurface();
 }
 
 static void
-set_width(int w)
+setwidth(int w)
 {
-	if (w == current_width && buf)
+	if (w == curwidth && buf)
 		return;
-	current_width = w;
+	curwidth = w;
 	if (buf)
 		wl_buffer_destroy(buf);
-	buf = wl_shm_pool_create_buffer(pool, 0, current_width, popup_height,
-	    current_width * (int)sizeof(uint32_t), WL_SHM_FORMAT_ARGB8888);
+	buf = wl_shm_pool_create_buffer(pool, 0, curwidth, POPUPHEIGHT,
+	    curwidth * (int)sizeof(*pixeldata), WL_SHM_FORMAT_ARGB8888);
 	if (ls) {
-		zwlr_layer_surface_v1_set_size(ls, current_width, popup_height);
+		zwlr_layer_surface_v1_set_size(ls, curwidth, POPUPHEIGHT);
 		wl_surface_commit(surf);
 	}
 }
@@ -1183,90 +1182,89 @@ setup(void)
 	struct sockaddr_nl sa;
 	int fd, sz;
 
-	current_width = popup_width;
+	curwidth = POPUPWIDTH;
 	if (!(dpy = wl_display_connect(NULL)))
-		die("failed to connect to wayland display");
+		errx(1, "failed to connect to wayland display");
 
 	reg = wl_display_get_registry(dpy);
-	wl_registry_add_listener(reg, &reg_l, NULL);
+	wl_registry_add_listener(reg, &regl, NULL);
 	wl_display_roundtrip(dpy);
 
 	if (!comp || !shell || !shm)
-		die("missing wayland globals");
+		errx(1, "missing wayland globals");
 
-	sz = MAX_WIDTH * popup_height * (int)sizeof(uint32_t);
-	fd = memfd_create("osd", MFD_CLOEXEC);
-	if (fd < 0)
-		die("failed to create memfd:");
+	sz = MAXWIDTH * POPUPHEIGHT * (int)sizeof(*pixeldata);
+	if ((fd = memfd_create("osd", MFD_CLOEXEC)) < 0)
+		err(1, "memfd_create");
 	if (ftruncate(fd, sz) < 0)
-		die("failed to truncate memfd:");
-	pixel_data = mmap(NULL, sz, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-	if (pixel_data == MAP_FAILED)
-		die("failed to mmap memfd:");
+		err(1, "ftruncate");
+	pixeldata = mmap(NULL, sz, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+	if (pixeldata == MAP_FAILED)
+		err(1, "mmap");
 	pool = wl_shm_create_pool(shm, fd, sz);
 	close(fd);
 
-	buf = wl_shm_pool_create_buffer(pool, 0, current_width, popup_height,
-	    current_width * (int)sizeof(uint32_t), WL_SHM_FORMAT_ARGB8888);
+	buf = wl_shm_pool_create_buffer(pool, 0, curwidth, POPUPHEIGHT,
+	    curwidth * (int)sizeof(*pixeldata), WL_SHM_FORMAT_ARGB8888);
 
-	if (output_count)
-		create_surface();
+	if (outputcount)
+		createsurface();
 	wl_display_roundtrip(dpy);
 
-	if ((timer_fd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC)) < 0)
-		die("failed to create timerfd");
+	if ((timerfd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC)) < 0)
+		err(1, "timerfd_create");
 
-	if ((netlink_fd = socket(AF_NETLINK, SOCK_RAW | SOCK_NONBLOCK | SOCK_CLOEXEC, NETLINK_KOBJECT_UEVENT)) >= 0) {
+	if ((netlinkfd = socket(AF_NETLINK, SOCK_RAW | SOCK_NONBLOCK | SOCK_CLOEXEC, NETLINK_KOBJECT_UEVENT)) >= 0) {
 		memset(&sa, 0, sizeof(sa));
 		sa.nl_family = AF_NETLINK;
 		sa.nl_groups = 1;
-		if (bind(netlink_fd, (struct sockaddr *)&sa, sizeof(sa)) < 0) {
-			close(netlink_fd);
-			netlink_fd = -1;
+		if (bind(netlinkfd, (struct sockaddr *)&sa, sizeof(sa)) < 0) {
+			close(netlinkfd);
+			netlinkfd = -1;
 		}
 	}
 
 	if (sd_bus_open_system(&bus) >= 0) {
 		sd_bus_match_signal(bus, NULL, "org.bluez", NULL,
 		    "org.freedesktop.DBus.Properties", "PropertiesChanged",
-		    bluez_prop_cb, NULL);
+		    bluezpropcb, NULL);
 		sd_bus_match_signal(bus, NULL, "net.connman.iwd", NULL,
 		    "org.freedesktop.DBus.Properties", "PropertiesChanged",
-		    iwd_prop_cb, NULL);
+		    iwdpropcb, NULL);
 	}
 }
 
 static void
-show_osd(int type)
+showosd(int type)
 {
 	int isz, w;
 
-	osd_type = type;
+	osdtype = type;
 	if (type == OSD_NOTIFICATION) {
-		isz = (notify_icon == ICON_BATTERY) ? icon_size * 5 / 4 : icon_size;
-		w = border_width * 2 + padding_x * 2 + isz + spacing + (int)strlen(notify_text) * font_width;
-		if (w > MAX_WIDTH)
-			w = MAX_WIDTH;
+		isz = (notifyicon == ICON_BATTERY) ? ICONSIZE * 5 / 4 : ICONSIZE;
+		w = BORDERWIDTH * 2 + PADDINGX * 2 + isz + SPACING + (int)strlen(notifytext) * FONTWIDTH;
+		if (w > MAXWIDTH)
+			w = MAXWIDTH;
 	} else {
-		w = popup_width;
+		w = POPUPWIDTH;
 	}
 	visible = 1;
-	arm_timer(hide_time);
-	if (w != current_width)
-		set_width(w);
+	armtimer(HIDETIME);
+	if (w != curwidth)
+		setwidth(w);
 	else
 		draw();
 }
 
 static void
-sig_handler(int sig)
+sighandler(int sig)
 {
 	(void)sig;
 	running = 0;
 }
 
 static uint32_t
-unpack_be32(const uint8_t *p)
+unpackbe32(const uint8_t *p)
 {
 	return ((uint32_t)p[0] << 24) |
 	    ((uint32_t)p[1] << 16) |
@@ -1275,70 +1273,70 @@ unpack_be32(const uint8_t *p)
 }
 
 static void
-update_power(void)
+updatepower(void)
 {
 	int ac, cap;
 
-	ac = read_sysfs(ac_path, "online");
-	if (ac < 0 || ac == cur_ac)
+	ac = readsysfs(ACPATH, "online");
+	if (ac < 0 || ac == curac)
 		return;
 
-	cap = read_sysfs(battery_path, "capacity");
+	cap = readsysfs(BATTERYPATH, "capacity");
 	if (cap < 0)
 		cap = 0;
 	if (cap > 100)
 		cap = 100;
 
-	if (cur_ac >= 0 && initialized) {
-		notify_icon = ICON_BATTERY;
+	if (curac >= 0 && initialized) {
+		notifyicon = ICON_BATTERY;
 		if (ac == 1) {
-			notify_disconnected = 0;
-			snprintf(notify_text, sizeof(notify_text), "%d%% charging", cap);
+			notifydisconnected = 0;
+			snprintf(notifytext, sizeof(notifytext), "%d%% charging", cap);
 		} else {
-			notify_disconnected = 1;
-			snprintf(notify_text, sizeof(notify_text), "%d%% discharging", cap);
+			notifydisconnected = 1;
+			snprintf(notifytext, sizeof(notifytext), "%d%% discharging", cap);
 		}
-		show_osd(OSD_NOTIFICATION);
+		showosd(OSD_NOTIFICATION);
 	}
 
-	cur_ac = ac;
-	cur_bat = cap;
+	curac = ac;
+	curbat = cap;
 }
 
 static void
-update_sysfs(void)
+updatesysfs(void)
 {
 	static int max = -1;
 	int cur, v;
 
-	cur = read_sysfs(backlight_path, "brightness");
+	cur = readsysfs(BACKLIGHTPATH, "brightness");
 	if (max <= 0)
-		max = read_sysfs(backlight_path, "max_brightness");
+		max = readsysfs(BACKLIGHTPATH, "max_brightness");
 	v = (cur < 0 || max <= 0) ? 0 : (cur * 100 + max / 2) / max;
 
-	if (v == cur_bright)
+	if (v == curbright)
 		return;
 
-	cur_bright = v;
+	curbright = v;
 	if (initialized)
-		show_osd(OSD_BRIGHTNESS);
+		showosd(OSD_BRIGHTNESS);
 }
 
 static void
-update_volume(void)
+updatevolume(void)
 {
 	uint8_t resp[4096];
 	char desc[64], name[64];
 	const char *s;
 	size_t n, rem;
-	int bpct, chans, is_bt, len, mute, off, prev_bt, v;
+	int bpct, chans, isbt, len, mute, off, prevbt, v;
 
-	if (pulse_fd < 0 && pulse_connect() < 0)
+	if (pulsefd < 0 && pulseconnect() < 0)
 		return;
 
-	len = pulse_req(PA_CMD_GET_SINK_INFO, (const uint8_t *)"L\xff\xff\xff\xfft@DEFAULT_SINK@", 21, resp, sizeof(resp));
+	len = pulsereq(PA_CMD_GET_SINK_INFO, (const uint8_t *)"L\xff\xff\xff\xfft@DEFAULT_SINK@", 21, resp, sizeof(resp));
 	if (len < 0) {
-		pulse_disconnect();
+		pulsedisconnect();
 		return;
 	}
 
@@ -1381,7 +1379,7 @@ update_volume(void)
 	v = -1;
 	if (off + 6 < len && resp[off] == 'v') {
 		chans = resp[off + 1];
-		v = (unpack_be32(resp + off + 2) * 100 + 32768) / 65536;
+		v = (unpackbe32(resp + off + 2) * 100 + 32768) / 65536;
 		if (v > 100)
 			v = 100;
 		off += 2 + 4 * chans;
@@ -1389,66 +1387,66 @@ update_volume(void)
 			mute = (resp[off] == '1');
 	}
 
-	if (!cur_sink_name[0]) {
-		snprintf(cur_sink_name, sizeof(cur_sink_name), "%s", name);
-		snprintf(cur_sink_desc, sizeof(cur_sink_desc), "%s", desc[0] ? desc : name);
-		cur_vol = v;
-		cur_mute = mute;
+	if (!cursinkname[0]) {
+		snprintf(cursinkname, sizeof(cursinkname), "%s", name);
+		snprintf(cursinkdesc, sizeof(cursinkdesc), "%s", desc[0] ? desc : name);
+		curvol = v;
+		curmute = mute;
 		return;
 	}
 
-	if (strcmp(name, cur_sink_name) != 0) {
-		prev_bt = (strncmp(cur_sink_name, "bluez_output", 12) == 0);
-		is_bt = (strncmp(name, "bluez_output", 12) == 0);
-		if (prev_bt && !is_bt) {
-			notify_icon = ICON_BLUETOOTH;
-			notify_disconnected = 1;
-			snprintf(notify_text, sizeof(notify_text), "%s disconnected",
-			    cur_sink_desc[0] ? cur_sink_desc : "Device");
-			show_osd(OSD_NOTIFICATION);
-		} else if (!prev_bt && is_bt) {
-			notify_icon = ICON_BLUETOOTH;
-			notify_disconnected = 0;
-			bpct = get_bluez_battery(name);
+	if (strcmp(name, cursinkname) != 0) {
+		prevbt = (strncmp(cursinkname, "bluez_output", 12) == 0);
+		isbt = (strncmp(name, "bluez_output", 12) == 0);
+		if (prevbt && !isbt) {
+			notifyicon = ICON_BLUETOOTH;
+			notifydisconnected = 1;
+			snprintf(notifytext, sizeof(notifytext), "%s disconnected",
+			    cursinkdesc[0] ? cursinkdesc : "Device");
+			showosd(OSD_NOTIFICATION);
+		} else if (!prevbt && isbt) {
+			notifyicon = ICON_BLUETOOTH;
+			notifydisconnected = 0;
+			bpct = bluezbattery(name);
 			if (bpct >= 0)
-				snprintf(notify_text, sizeof(notify_text), "%s %d%% connected",
+				snprintf(notifytext, sizeof(notifytext), "%s %d%% connected",
 				    desc[0] ? desc : "Device", bpct);
 			else
-				snprintf(notify_text, sizeof(notify_text), "%s connected",
+				snprintf(notifytext, sizeof(notifytext), "%s connected",
 				    desc[0] ? desc : "Device");
-			show_osd(OSD_NOTIFICATION);
+			showosd(OSD_NOTIFICATION);
 		}
-		snprintf(cur_sink_name, sizeof(cur_sink_name), "%s", name);
-		snprintf(cur_sink_desc, sizeof(cur_sink_desc), "%s", desc[0] ? desc : name);
-		cur_vol = v;
-		cur_mute = mute;
+		snprintf(cursinkname, sizeof(cursinkname), "%s", name);
+		snprintf(cursinkdesc, sizeof(cursinkdesc), "%s", desc[0] ? desc : name);
+		curvol = v;
+		curmute = mute;
 		return;
 	}
 
-	if (v < 0 || (v == cur_vol && mute == cur_mute))
+	if (v < 0 || (v == curvol && mute == curmute))
 		return;
 
-	cur_vol = v;
-	cur_mute = mute;
+	curvol = v;
+	curmute = mute;
 	if (initialized)
-		show_osd(OSD_VOLUME);
+		showosd(OSD_VOLUME);
 }
 
 static void
-update_wifi_ssid(const char *station_path)
+updatewifissid(const char *stationpath)
 {
 	char *cnet, *ssid;
 
-	if (!bus || !station_path)
+	if (!bus || !stationpath)
 		return;
 	cnet = NULL;
-	if (sd_bus_get_property_string(bus, "net.connman.iwd", station_path,
+	if (sd_bus_get_property_string(bus, "net.connman.iwd", stationpath,
 	    "net.connman.iwd.Station", "ConnectedNetwork", NULL, &cnet) < 0 || !cnet)
 		return;
 	ssid = NULL;
 	if (sd_bus_get_property_string(bus, "net.connman.iwd", cnet,
 	    "net.connman.iwd.Network", "Name", NULL, &ssid) >= 0 && ssid) {
-		snprintf(last_wifi_ssid, sizeof(last_wifi_ssid), "%s", ssid);
+		snprintf(lastwifissid, sizeof(lastwifissid), "%s", ssid);
 		free(ssid);
 	}
 	free(cnet);
@@ -1457,50 +1455,51 @@ update_wifi_ssid(const char *station_path)
 static void
 usage(void)
 {
-	die("usage: %s [-b pct] [-c corner] [-h] [-n type [text]] [-t pct] [-v]", argv0);
+	fprintf(stderr, "usage: %s [-b pct] [-c corner] [-h] [-n type [text]] [-t pct] [-v]\n", argv0);
+	exit(1);
 }
 
 int
 main(int argc, char *argv[])
 {
 	struct pollfd pfds[5];
-	char *end, *test_icon;
+	char *end, *testicon;
 	uint64_t exp;
 	char nlk[512];
 	long val;
-	int i, opt, test_mode, test_pct, test_type;
+	int i, opt, testmode, testpct, testtype;
 
 	argv0 = argv[0];
-	selected_corner = corner;
-	test_mode = 0;
-	test_pct = -1;
-	test_type = OSD_VOLUME;
-	test_icon = NULL;
+	curcorner = CORNER;
+	testmode = 0;
+	testpct = -1;
+	testtype = OSD_VOLUME;
+	testicon = NULL;
 	initialized = 0;
 
 	while ((opt = getopt(argc, argv, "b:c:hn:t:v")) != -1) {
 		switch (opt) {
 		case 'b':
-			test_pct = parse_pct(optarg);
-			test_type = OSD_BRIGHTNESS;
-			test_mode = 1;
+			testpct = parsepct(optarg);
+			testtype = OSD_BRIGHTNESS;
+			testmode = 1;
 			break;
 		case 'c':
 			errno = 0;
 			val = strtol(optarg, &end, 10);
 			if (errno || end == optarg || *end != '\0' || val < 0 || val > 3)
-				die("invalid corner: %s", optarg);
-			selected_corner = (int)val;
+				errx(1, "invalid corner: %s", optarg);
+			curcorner = (int)val;
 			break;
 		case 'n':
-			test_icon = optarg;
-			test_type = OSD_NOTIFICATION;
-			test_mode = 1;
+			testicon = optarg;
+			testtype = OSD_NOTIFICATION;
+			testmode = 1;
 			break;
 		case 't':
-			test_pct = parse_pct(optarg);
-			test_type = OSD_VOLUME;
-			test_mode = 1;
+			testpct = parsepct(optarg);
+			testtype = OSD_VOLUME;
+			testmode = 1;
 			break;
 		case 'v':
 			puts("osd-" VERSION);
@@ -1513,62 +1512,62 @@ main(int argc, char *argv[])
 	argc -= optind;
 	argv += optind;
 
-	if (test_mode && test_type == OSD_NOTIFICATION) {
+	if (testmode && testtype == OSD_NOTIFICATION) {
 		if (argc > 1)
 			usage();
-		notify_icon = -1;
-		for (i = 0; i < (int)LEN(test_notifications); i++) {
-			if (!strcmp(test_icon, test_notifications[i].type)) {
-				notify_icon = test_notifications[i].icon;
-				notify_disconnected = test_notifications[i].disconnected;
-				snprintf(notify_text, sizeof(notify_text), "%s",
-				    argc > 0 ? argv[0] : test_notifications[i].default_text);
+		notifyicon = -1;
+		for (i = 0; i < (int)LEN(testnotifications); i++) {
+			if (!strcmp(testicon, testnotifications[i].type)) {
+				notifyicon = testnotifications[i].icon;
+				notifydisconnected = testnotifications[i].disconnected;
+				snprintf(notifytext, sizeof(notifytext), "%s",
+				    argc > 0 ? argv[0] : testnotifications[i].defaulttext);
 				break;
 			}
 		}
-		if (notify_icon < 0)
-			die("invalid notification type: %s", test_icon);
+		if (notifyicon < 0)
+			errx(1, "invalid notification type: %s", testicon);
 	} else if (argc != 0) {
 		usage();
 	}
 
-	signal(SIGTERM, sig_handler);
-	signal(SIGINT, sig_handler);
+	signal(SIGTERM, sighandler);
+	signal(SIGINT, sighandler);
 	setup();
-	if (test_mode) {
-		if (test_type == OSD_NOTIFICATION) {
-			show_osd(OSD_NOTIFICATION);
-		} else if (test_type == OSD_VOLUME) {
-			cur_vol = test_pct;
-			show_osd(OSD_VOLUME);
-		} else if (test_type == OSD_BRIGHTNESS) {
-			cur_bright = test_pct;
-			show_osd(OSD_BRIGHTNESS);
+	if (testmode) {
+		if (testtype == OSD_NOTIFICATION) {
+			showosd(OSD_NOTIFICATION);
+		} else if (testtype == OSD_VOLUME) {
+			curvol = testpct;
+			showosd(OSD_VOLUME);
+		} else if (testtype == OSD_BRIGHTNESS) {
+			curbright = testpct;
+			showosd(OSD_BRIGHTNESS);
 		}
 	} else {
-		update_power();
-		update_sysfs();
-		update_volume();
-		update_wifi_ssid(iwd_path);
+		updatepower();
+		updatesysfs();
+		updatevolume();
+		updatewifissid(IWDPATH);
 		initialized = 1;
 	}
 
 	memset(pfds, 0, sizeof(pfds));
 	pfds[0].fd = wl_display_get_fd(dpy);
 	pfds[0].events = POLLIN;
-	pfds[1].fd = timer_fd;
+	pfds[1].fd = timerfd;
 	pfds[1].events = POLLIN;
-	pfds[2].fd = netlink_fd;
+	pfds[2].fd = netlinkfd;
 	pfds[2].events = POLLIN;
 	pfds[3].events = POLLIN;
 	pfds[4].events = POLLIN;
 
 	while (running) {
-		if (!ls && output_count > 0)
-			create_surface();
-		if (!test_mode && pulse_fd < 0)
-			update_volume();
-		pfds[3].fd = pulse_fd;
+		if (!ls && outputcount > 0)
+			createsurface();
+		if (!testmode && pulsefd < 0)
+			updatevolume();
+		pfds[3].fd = pulsefd;
 		pfds[4].fd = bus ? sd_bus_get_fd(bus) : -1;
 		pfds[4].events = bus ? sd_bus_get_events(bus) : 0;
 
@@ -1593,29 +1592,29 @@ main(int argc, char *argv[])
 		if (wl_display_dispatch_pending(dpy) < 0)
 			break;
 
-		if (timer_fd >= 0 && (pfds[1].revents & POLLIN) &&
-		    read(timer_fd, &exp, sizeof(exp)) > 0) {
-			hide_osd();
-			if (test_mode)
+		if (timerfd >= 0 && (pfds[1].revents & POLLIN) &&
+		    read(timerfd, &exp, sizeof(exp)) > 0) {
+			hideosd();
+			if (testmode)
 				running = 0;
 		}
 
-		if (!test_mode && netlink_fd >= 0 && (pfds[2].revents & POLLIN)) {
-			while (recv(netlink_fd, nlk, sizeof(nlk), 0) > 0)
+		if (!testmode && netlinkfd >= 0 && (pfds[2].revents & POLLIN)) {
+			while (recv(netlinkfd, nlk, sizeof(nlk), 0) > 0)
 				continue;
-			update_sysfs();
-			update_power();
+			updatesysfs();
+			updatepower();
 		}
 
-		if (!test_mode && pulse_fd >= 0 &&
+		if (!testmode && pulsefd >= 0 &&
 		    (pfds[3].revents & (POLLIN | POLLERR | POLLHUP))) {
 			if (pfds[3].revents & (POLLERR | POLLHUP))
-				pulse_disconnect();
+				pulsedisconnect();
 			else
-				update_volume();
+				updatevolume();
 		}
 
-		if (!test_mode && bus && (pfds[4].revents & (POLLIN | POLLOUT))) {
+		if (!testmode && bus && (pfds[4].revents & (POLLIN | POLLOUT))) {
 			while (sd_bus_process(bus, NULL) > 0)
 				continue;
 		}
