@@ -320,8 +320,7 @@ blendpixel(int x, int y, uint32_t c, int a)
 	ia = 255 - fa;
 	*p = 0;
 	for (s = 0; s < 32; s += 8)
-		*p |= (uint32_t)((((c >> s) & 0xff) * fa +
-		    ((bg >> s) & 0xff) * ia) / 255) << s;
+		*p |= (uint32_t)((((c >> s) & 0xff) * fa + ((bg >> s) & 0xff) * ia) / 255) << s;
 }
 
 static int
@@ -334,12 +333,9 @@ bluezbattery(const char *sinkname)
 	if (strncmp(sinkname, "bluez_output.", 13) || !bus)
 		return -1;
 	p = sinkname + 13;
-	snprintf(path, sizeof(path), "/org/bluez/hci0/dev_%.*s",
-	    (int)strcspn(p, "."), p);
+	snprintf(path, sizeof(path), "/org/bluez/hci0/dev_%.*s", (int)strcspn(p, "."), p);
 	pct = 0;
-	if (sd_bus_get_property_trivial(bus, "org.bluez", path,
-	    "org.bluez.Battery1", "Percentage", NULL, 'y', &pct) >= 0 &&
-	    pct <= 100)
+	if (sd_bus_get_property_trivial(bus, "org.bluez", path, "org.bluez.Battery1", "Percentage", NULL, 'y', &pct) >= 0 && pct <= 100)
 		return (int)pct;
 	return -1;
 }
@@ -360,8 +356,7 @@ bluezpropcb(sd_bus_message *m, void *userdata, sd_bus_error *reterror)
 		return 0;
 	connected = -1;
 	while (sd_bus_message_enter_container(m, SD_BUS_TYPE_DICT_ENTRY, "sv") > 0) {
-		if (sd_bus_message_read(m, "s", &prop) < 0 ||
-		    strcmp(prop, "Connected")) {
+		if (sd_bus_message_read(m, "s", &prop) < 0 || strcmp(prop, "Connected")) {
 			sd_bus_message_skip(m, "v");
 			sd_bus_message_exit_container(m);
 			continue;
@@ -379,20 +374,16 @@ bluezpropcb(sd_bus_message *m, void *userdata, sd_bus_error *reterror)
 
 	path = sd_bus_message_get_path(m);
 	alias = NULL;
-	sd_bus_get_property_string(bus, "org.bluez", path,
-	    "org.bluez.Device1", "Alias", NULL, &alias);
+	sd_bus_get_property_string(bus, "org.bluez", path, "org.bluez.Device1", "Alias", NULL, &alias);
 	aliasname = alias ? alias : "Device";
 
 	if (connected) {
 		pct = 0;
-		r = sd_bus_get_property_trivial(bus, "org.bluez", path,
-		    "org.bluez.Battery1", "Percentage", NULL, 'y', &pct);
+		r = sd_bus_get_property_trivial(bus, "org.bluez", path, "org.bluez.Battery1", "Percentage", NULL, 'y', &pct);
 		if (r >= 0 && pct <= 100)
-			snprintf(notifytext, sizeof(notifytext),
-			    "%s %u%% connected", aliasname, (unsigned int)pct);
+			snprintf(notifytext, sizeof(notifytext), "%s %u%% connected", aliasname, (unsigned int)pct);
 		else
-			snprintf(notifytext, sizeof(notifytext),
-			    "%s connected", aliasname);
+			snprintf(notifytext, sizeof(notifytext), "%s connected", aliasname);
 		notifydisconnected = 0;
 	} else {
 		snprintf(notifytext, sizeof(notifytext), "%s disconnected", aliasname);
@@ -455,15 +446,10 @@ createsurface(void)
 		return;
 	a = corneranchors[curcorner];
 	surf = wl_compositor_create_surface(comp);
-	ls = zwlr_layer_shell_v1_get_layer_surface(shell, surf, NULL,
-	    ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "osd");
+	ls = zwlr_layer_shell_v1_get_layer_surface(shell, surf, NULL, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "osd");
 	zwlr_layer_surface_v1_set_size(ls, curwidth, POPUPHEIGHT);
 	zwlr_layer_surface_v1_set_anchor(ls, a);
-	zwlr_layer_surface_v1_set_margin(ls,
-	    (a & ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP) ? EDGEMARGIN : 0,
-	    (a & ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT) ? EDGEMARGIN : 0,
-	    (a & ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM) ? EDGEMARGIN : 0,
-	    (a & ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT) ? EDGEMARGIN : 0);
+	zwlr_layer_surface_v1_set_margin(ls, (a & ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP) ? EDGEMARGIN : 0, (a & ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT) ? EDGEMARGIN : 0, (a & ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM) ? EDGEMARGIN : 0, (a & ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT) ? EDGEMARGIN : 0);
 	zwlr_layer_surface_v1_set_exclusive_zone(ls, -1);
 	zwlr_layer_surface_v1_add_listener(ls, &lsl, NULL);
 	wl_surface_commit(surf);
@@ -547,8 +533,7 @@ drawarc(double cx, double cy, double r, int arc, uint32_t c, double th)
 			da = (a < mina) ? mina - a : ((a > maxa) ? a - maxa : 0.0);
 			if (da > 0.3)
 				continue;
-			blendpixel(x, y, c,
-			    (int)((1.0 - dt / (th + 0.5)) * (1.0 - da / 0.3) * 255));
+			blendpixel(x, y, c, (int)((1.0 - dt / (th + 0.5)) * (1.0 - da / 0.3) * 255));
 		}
 	}
 }
@@ -597,16 +582,13 @@ drawbattery(int x, int y, uint32_t c, int charging)
 	bx1 = x + 2.0 + 0.182 * fmin(fmax(bat, 0.0), 100.0);
 	for (py = y + 2; py <= y + 18; py++) {
 		for (px = x; px <= x + 25; px++) {
-			d = boxdist(px + 0.5, py + 0.5, x + 11.1, y + 10.0,
-			    8.7, 4.6, 1.6);
+			d = boxdist(px + 0.5, py + 0.5, x + 11.1, y + 10.0, 8.7, 4.6, 1.6);
 			blendpixel(px, py, c, (int)((1.3 - fabs(d)) * 255.0));
 
-			d = boxdist(px + 0.5, py + 0.5, x + 23.5, y + 10.0,
-			    0.5, 1.4, 0.6);
+			d = boxdist(px + 0.5, py + 0.5, x + 23.5, y + 10.0, 0.5, 1.4, 0.6);
 			blendpixel(px, py, c, (int)((0.5 - d) * 255.0));
 
-			if (px < x + 2 || px > x + 20 || py < y + 5 || py > y + 14 ||
-			    (bx1 <= x + 2.0 && !charging))
+			if (px < x + 2 || px > x + 20 || py < y + 5 || py > y + 14 || (bx1 <= x + 2.0 && !charging))
 				continue;
 
 			hits = 0;
@@ -614,8 +596,7 @@ drawbattery(int x, int y, uint32_t c, int charging)
 				pxs = px + subpix[s][0];
 				pys = py + subpix[s][1];
 				infill = pxs <= bx1;
-				inbolt = charging &&
-				    inpoly(pxs - x, pys - y, bolt, 6);
+				inbolt = charging && inpoly(pxs - x, pys - y, bolt, 6);
 				if (infill != inbolt)
 					hits++;
 			}
@@ -664,10 +645,8 @@ drawline(double x0, double y0, double x1, double y1, uint32_t c, double th)
 		for (x = (int)(fmin(x0, x1) - th); x <= (int)(fmax(x0, x1) + th + 1.0); x++) {
 			px = x + 0.5;
 			py = y + 0.5;
-			t = l2 <= 0.0001 ? 0.0 :
-			    fmin(fmax(((px - x0) * dx + (py - y0) * dy) / l2, 0.0), 1.0);
-			blendpixel(x, y, c, (int)((hw - hypot(px - (x0 + t * dx),
-			    py - (y0 + t * dy))) * 255.0));
+			t = l2 <= 0.0001 ? 0.0 : fmin(fmax(((px - x0) * dx + (py - y0) * dy) / l2, 0.0), 1.0);
+			blendpixel(x, y, c, (int)((hw - hypot(px - (x0 + t * dx), py - (y0 + t * dy))) * 255.0));
 		}
 	}
 }
@@ -760,8 +739,7 @@ drawvolume(int x, int y, uint32_t c)
 		for (px = x + 1; px <= x + 8; px++) {
 			d = 0.0;
 			for (i = 0; i < 4; i++) {
-				if (inpoly(px + subpix[i][0] - x,
-				    py + subpix[i][1] - y, spk, 6))
+				if (inpoly(px + subpix[i][0] - x, py + subpix[i][1] - y, spk, 6))
 					d += 0.25;
 			}
 			if (d > 0.0)
@@ -877,8 +855,7 @@ inpoly(double px, double py, const double pts[][2], int n)
 		y0 = pts[j][1];
 		x1 = pts[i][0];
 		y1 = pts[i][1];
-		if (((y1 > py) != (y0 > py)) &&
-		    (px < (x0 - x1) * (py - y1) / (y0 - y1) + x1))
+		if (((y1 > py) != (y0 > py)) && (px < (x0 - x1) * (py - y1) / (y0 - y1) + x1))
 			c = !c;
 		j = i;
 	}
@@ -892,15 +869,13 @@ iwdpropcb(sd_bus_message *m, void *userdata, sd_bus_error *reterror)
 
 	(void)userdata;
 	(void)reterror;
-	if (sd_bus_message_read(m, "s", &iface) < 0 ||
-	    strcmp(iface, "net.connman.iwd.Station"))
+	if (sd_bus_message_read(m, "s", &iface) < 0 || strcmp(iface, "net.connman.iwd.Station"))
 		return 0;
 	if (sd_bus_message_enter_container(m, SD_BUS_TYPE_ARRAY, "{sv}") < 0)
 		return 0;
 	state = NULL;
 	while (sd_bus_message_enter_container(m, SD_BUS_TYPE_DICT_ENTRY, "sv") > 0) {
-		if (sd_bus_message_read(m, "s", &prop) < 0 ||
-		    strcmp(prop, "State")) {
+		if (sd_bus_message_read(m, "s", &prop) < 0 || strcmp(prop, "State")) {
 			sd_bus_message_skip(m, "v");
 			sd_bus_message_exit_container(m);
 			continue;
@@ -922,13 +897,11 @@ iwdpropcb(sd_bus_message *m, void *userdata, sd_bus_error *reterror)
 	if (!strcmp(state, "connected")) {
 		updatewifissid(path);
 		notifydisconnected = 0;
-		snprintf(notifytext, sizeof(notifytext), "%s connected",
-		    lastwifissid[0] ? lastwifissid : "WiFi");
+		snprintf(notifytext, sizeof(notifytext), "%s connected", lastwifissid[0] ? lastwifissid : "WiFi");
 		showosd(OSD_NOTIFICATION);
 	} else if (!strcmp(state, "disconnected")) {
 		notifydisconnected = 1;
-		snprintf(notifytext, sizeof(notifytext), "%s disconnected",
-		    lastwifissid[0] ? lastwifissid : "WiFi");
+		snprintf(notifytext, sizeof(notifytext), "%s disconnected", lastwifissid[0] ? lastwifissid : "WiFi");
 		showosd(OSD_NOTIFICATION);
 	}
 	return 0;
@@ -1018,8 +991,7 @@ pulseconnect(void)
 
 	memset(&sa, 0, sizeof(sa));
 	sa.sun_family = AF_UNIX;
-	snprintf(sa.sun_path, sizeof(sa.sun_path), PULSEPATH,
-	    (unsigned int)getuid());
+	snprintf(sa.sun_path, sizeof(sa.sun_path), PULSEPATH, (unsigned int)getuid());
 
 	if ((pulsefd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0)) < 0)
 		return -1;
@@ -1034,12 +1006,7 @@ pulseconnect(void)
 	}
 
 	pulsetag = 0;
-	if (pulsereq(PA_CMD_AUTH, body, sizeof(body), resp, sizeof(resp)) < 0 ||
-	    pulsereq(PA_CMD_SET_CLIENT_NAME,
-	        (const uint8_t *)"Ptapplication.name\0L\0\0\0\4x\0\0\0\4osd\0N",
-	        34, resp, sizeof(resp)) < 0 ||
-	    pulsereq(PA_CMD_SUBSCRIBE, (const uint8_t *)"L\0\0\x02\xff", 5,
-	        resp, sizeof(resp)) < 0) {
+	if (pulsereq(PA_CMD_AUTH, body, sizeof(body), resp, sizeof(resp)) < 0 || pulsereq(PA_CMD_SET_CLIENT_NAME, (const uint8_t *)"Ptapplication.name\0L\0\0\0\4x\0\0\0\4osd\0N", 34, resp, sizeof(resp)) < 0 || pulsereq(PA_CMD_SUBSCRIBE, (const uint8_t *)"L\0\0\x02\xff", 5, resp, sizeof(resp)) < 0) {
 		pulsedisconnect();
 		return -1;
 	}
@@ -1090,8 +1057,7 @@ pulsereq(uint32_t cmd, const uint8_t *b, size_t blen, uint8_t *resp, size_t rlen
 			return -1;
 		if (len > rlen && drainbuf(len - rlen) < 0)
 			return -1;
-		if (len >= 10 && resp[0] == 'L' && resp[5] == 'L' &&
-		    unpackbe32(resp + 6) == tag) {
+		if (len >= 10 && resp[0] == 'L' && resp[5] == 'L' && unpackbe32(resp + 6) == tag) {
 			if (unpackbe32(resp + 1) == 2)
 				return (int)(len < rlen ? len : rlen);
 			return -1;
@@ -1154,8 +1120,7 @@ regglob(void *d, struct wl_registry *r, uint32_t n, const char *i, uint32_t v)
 	} else if (!strcmp(i, wl_shm_interface.name)) {
 		shm = wl_registry_bind(r, n, &wl_shm_interface, 1);
 	} else if (!strcmp(i, zwlr_layer_shell_v1_interface.name)) {
-		shell = wl_registry_bind(r, n,
-		    &zwlr_layer_shell_v1_interface, 1);
+		shell = wl_registry_bind(r, n, &zwlr_layer_shell_v1_interface, 1);
 	} else if (!strcmp(i, wl_output_interface.name)) {
 		if (outputcount < (int)LEN(outputnames))
 			outputnames[outputcount++] = n;
@@ -1190,8 +1155,7 @@ setwidth(int w)
 	curwidth = w;
 	if (buf)
 		wl_buffer_destroy(buf);
-	buf = wl_shm_pool_create_buffer(pool, 0, curwidth, POPUPHEIGHT,
-	    curwidth * (int)sizeof(*pixeldata), WL_SHM_FORMAT_ARGB8888);
+	buf = wl_shm_pool_create_buffer(pool, 0, curwidth, POPUPHEIGHT, curwidth * (int)sizeof(*pixeldata), WL_SHM_FORMAT_ARGB8888);
 	if (ls) {
 		zwlr_layer_surface_v1_set_size(ls, curwidth, POPUPHEIGHT);
 		wl_surface_commit(surf);
@@ -1226,19 +1190,16 @@ setup(void)
 	pool = wl_shm_create_pool(shm, fd, sz);
 	close(fd);
 
-	buf = wl_shm_pool_create_buffer(pool, 0, curwidth, POPUPHEIGHT,
-	    curwidth * (int)sizeof(*pixeldata), WL_SHM_FORMAT_ARGB8888);
+	buf = wl_shm_pool_create_buffer(pool, 0, curwidth, POPUPHEIGHT, curwidth * (int)sizeof(*pixeldata), WL_SHM_FORMAT_ARGB8888);
 
 	if (outputcount)
 		createsurface();
 	wl_display_roundtrip(dpy);
 
-	if ((timerfd = timerfd_create(CLOCK_MONOTONIC,
-	    TFD_NONBLOCK | TFD_CLOEXEC)) < 0)
+	if ((timerfd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC)) < 0)
 		err(1, "timerfd_create");
 
-	if ((netlinkfd = socket(AF_NETLINK, SOCK_RAW | SOCK_NONBLOCK |
-	    SOCK_CLOEXEC, NETLINK_KOBJECT_UEVENT)) >= 0) {
+	if ((netlinkfd = socket(AF_NETLINK, SOCK_RAW | SOCK_NONBLOCK | SOCK_CLOEXEC, NETLINK_KOBJECT_UEVENT)) >= 0) {
 		memset(&sa, 0, sizeof(sa));
 		sa.nl_family = AF_NETLINK;
 		sa.nl_groups = 1;
@@ -1249,12 +1210,8 @@ setup(void)
 	}
 
 	if (sd_bus_open_system(&bus) >= 0) {
-		sd_bus_match_signal(bus, NULL, "org.bluez", NULL,
-		    "org.freedesktop.DBus.Properties", "PropertiesChanged",
-		    bluezpropcb, NULL);
-		sd_bus_match_signal(bus, NULL, "net.connman.iwd", NULL,
-		    "org.freedesktop.DBus.Properties", "PropertiesChanged",
-		    iwdpropcb, NULL);
+		sd_bus_match_signal(bus, NULL, "org.bluez", NULL, "org.freedesktop.DBus.Properties", "PropertiesChanged", bluezpropcb, NULL);
+		sd_bus_match_signal(bus, NULL, "net.connman.iwd", NULL, "org.freedesktop.DBus.Properties", "PropertiesChanged", iwdpropcb, NULL);
 	}
 }
 
@@ -1266,8 +1223,7 @@ showosd(int type)
 	osdtype = type;
 	if (type == OSD_NOTIFICATION) {
 		isz = (notifyicon == ICON_BATTERY) ? ICONSIZE * 5 / 4 : ICONSIZE;
-		w = BORDERWIDTH * 2 + PADDINGX * 2 + isz + SPACING +
-		    (int)strlen(notifytext) * FONTWIDTH;
+		w = BORDERWIDTH * 2 + PADDINGX * 2 + isz + SPACING + (int)strlen(notifytext) * FONTWIDTH;
 		if (w > MAXWIDTH)
 			w = MAXWIDTH;
 	} else {
@@ -1291,10 +1247,7 @@ sighandler(int sig)
 static uint32_t
 unpackbe32(const uint8_t *p)
 {
-	return ((uint32_t)p[0] << 24) |
-	    ((uint32_t)p[1] << 16) |
-	    ((uint32_t)p[2] << 8) |
-	    (uint32_t)p[3];
+	return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | (uint32_t)p[3];
 }
 
 static void
@@ -1315,8 +1268,7 @@ updatepower(void)
 	if (curac >= 0 && initialized) {
 		notifyicon = ICON_BATTERY;
 		notifydisconnected = (ac != 1);
-		snprintf(notifytext, sizeof(notifytext), "%d%% %s", cap,
-		    ac == 1 ? "charging" : "discharging");
+		snprintf(notifytext, sizeof(notifytext), "%d%% %s", cap, ac == 1 ? "charging" : "discharging");
 		showosd(OSD_NOTIFICATION);
 	}
 
@@ -1332,8 +1284,7 @@ updatesysfs(void)
 	cur = readsysfs(BACKLIGHTPATH, "brightness");
 	if (maxbrightness <= 0)
 		maxbrightness = readsysfs(BACKLIGHTPATH, "max_brightness");
-	v = (cur < 0 || maxbrightness <= 0) ? 0 :
-	    (cur * 100 + maxbrightness / 2) / maxbrightness;
+	v = (cur < 0 || maxbrightness <= 0) ? 0 : (cur * 100 + maxbrightness / 2) / maxbrightness;
 
 	if (v == curbright)
 		return;
@@ -1355,9 +1306,7 @@ updatevolume(void)
 	if (pulsefd < 0 && pulseconnect() < 0)
 		return;
 
-	len = pulsereq(PA_CMD_GET_SINK_INFO,
-	    (const uint8_t *)"L\xff\xff\xff\xfft@DEFAULT_SINK@", 21,
-	    resp, sizeof(resp));
+	len = pulsereq(PA_CMD_GET_SINK_INFO, (const uint8_t *)"L\xff\xff\xff\xfft@DEFAULT_SINK@", 21, resp, sizeof(resp));
 	if (len < 0) {
 		pulsedisconnect();
 		return;
@@ -1424,19 +1373,16 @@ updatevolume(void)
 		if (prevbt && !isbt) {
 			notifyicon = ICON_BLUETOOTH;
 			notifydisconnected = 1;
-			snprintf(notifytext, sizeof(notifytext), "%s disconnected",
-			    cursinkdesc[0] ? cursinkdesc : "Device");
+			snprintf(notifytext, sizeof(notifytext), "%s disconnected", cursinkdesc[0] ? cursinkdesc : "Device");
 			showosd(OSD_NOTIFICATION);
 		} else if (!prevbt && isbt) {
 			notifyicon = ICON_BLUETOOTH;
 			notifydisconnected = 0;
 			bpct = bluezbattery(name);
 			if (bpct >= 0)
-				snprintf(notifytext, sizeof(notifytext), "%s %d%% connected",
-				    desc[0] ? desc : "Device", bpct);
+				snprintf(notifytext, sizeof(notifytext), "%s %d%% connected", desc[0] ? desc : "Device", bpct);
 			else
-				snprintf(notifytext, sizeof(notifytext), "%s connected",
-				    desc[0] ? desc : "Device");
+				snprintf(notifytext, sizeof(notifytext), "%s connected", desc[0] ? desc : "Device");
 			showosd(OSD_NOTIFICATION);
 		}
 		snprintf(cursinkname, sizeof(cursinkname), "%s", name);
@@ -1463,12 +1409,10 @@ updatewifissid(const char *stationpath)
 	if (!bus || !stationpath)
 		return;
 	cnet = NULL;
-	if (sd_bus_get_property_string(bus, "net.connman.iwd", stationpath,
-	    "net.connman.iwd.Station", "ConnectedNetwork", NULL, &cnet) < 0 || !cnet)
+	if (sd_bus_get_property_string(bus, "net.connman.iwd", stationpath, "net.connman.iwd.Station", "ConnectedNetwork", NULL, &cnet) < 0 || !cnet)
 		return;
 	ssid = NULL;
-	if (sd_bus_get_property_string(bus, "net.connman.iwd", cnet,
-	    "net.connman.iwd.Network", "Name", NULL, &ssid) >= 0 && ssid)
+	if (sd_bus_get_property_string(bus, "net.connman.iwd", cnet, "net.connman.iwd.Network", "Name", NULL, &ssid) >= 0 && ssid)
 		snprintf(lastwifissid, sizeof(lastwifissid), "%s", ssid);
 	free(ssid);
 	free(cnet);
@@ -1509,8 +1453,7 @@ main(int argc, char *argv[])
 		case 'c':
 			errno = 0;
 			val = strtol(optarg, &end, 10);
-			if (errno || end == optarg || *end != '\0' ||
-			    val < 0 || val > 3)
+			if (errno || end == optarg || *end != '\0' || val < 0 || val > 3)
 				errx(1, "invalid corner: %s", optarg);
 			curcorner = (int)val;
 			break;
@@ -1543,8 +1486,7 @@ main(int argc, char *argv[])
 			if (!strcmp(testicon, testnotifications[i].type)) {
 				notifyicon = testnotifications[i].icon;
 				notifydisconnected = testnotifications[i].disconnected;
-				snprintf(notifytext, sizeof(notifytext), "%s",
-				    argc ? argv[0] : testnotifications[i].defaulttext);
+				snprintf(notifytext, sizeof(notifytext), "%s", argc ? argv[0] : testnotifications[i].defaulttext);
 				break;
 			}
 		}
@@ -1615,8 +1557,7 @@ main(int argc, char *argv[])
 		if (wl_display_dispatch_pending(dpy) < 0)
 			break;
 
-		if (timerfd >= 0 && (pfds[1].revents & POLLIN) &&
-		    read(timerfd, &exp, sizeof(exp)) > 0) {
+		if (timerfd >= 0 && (pfds[1].revents & POLLIN) && read(timerfd, &exp, sizeof(exp)) > 0) {
 			hideosd();
 			if (testmode)
 				running = 0;
@@ -1629,16 +1570,14 @@ main(int argc, char *argv[])
 			updatepower();
 		}
 
-		if (!testmode && pulsefd >= 0 &&
-		    (pfds[3].revents & (POLLIN | POLLERR | POLLHUP))) {
+		if (!testmode && pulsefd >= 0 && (pfds[3].revents & (POLLIN | POLLERR | POLLHUP))) {
 			if (pfds[3].revents & (POLLERR | POLLHUP))
 				pulsedisconnect();
 			else
 				updatevolume();
 		}
 
-		if (!testmode && bus &&
-		    (pfds[4].revents & (POLLIN | POLLOUT))) {
+		if (!testmode && bus && (pfds[4].revents & (POLLIN | POLLOUT))) {
 			while (sd_bus_process(bus, NULL) > 0)
 				continue;
 		}
