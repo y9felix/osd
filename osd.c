@@ -38,6 +38,7 @@ enum {
 };
 
 enum {
+	PA_PROTOCOL_VERSION    = 35,
 	PA_CMD_AUTH            = 8,
 	PA_CMD_SET_CLIENT_NAME = 9,
 	PA_CMD_GET_SINK_INFO   = 21,
@@ -272,6 +273,7 @@ static int curbat = -1;
 static int curbright = -1;
 static int curmute;
 static int curvol = -1;
+static int maxbrightness = -1;
 static int configured;
 static int initialized;
 static int notifydisconnected;
@@ -318,24 +320,22 @@ blendpixel(int x, int y, uint32_t c, int a)
 	ia = 255 - fa;
 	*p = 0;
 	for (s = 0; s < 32; s += 8)
-		*p |= (uint32_t)((((c >> s) & 0xff) * fa + ((bg >> s) & 0xff) * ia) / 255) << s;
+		*p |= (uint32_t)((((c >> s) & 0xff) * fa +
+		    ((bg >> s) & 0xff) * ia) / 255) << s;
 }
 
 static int
 bluezbattery(const char *sinkname)
 {
-	char mac[32], path[64];
+	char path[64];
 	const char *p;
 	uint8_t pct;
-	int i;
 
 	if (strncmp(sinkname, "bluez_output.", 13) || !bus)
 		return -1;
 	p = sinkname + 13;
-	for (i = 0; p[i] && p[i] != '.' && i < 31; i++)
-		mac[i] = p[i];
-	mac[i] = '\0';
-	snprintf(path, sizeof(path), "/org/bluez/hci0/dev_%s", mac);
+	snprintf(path, sizeof(path), "/org/bluez/hci0/dev_%.*s",
+	    (int)strcspn(p, "."), p);
 	pct = 0;
 	if (sd_bus_get_property_trivial(bus, "org.bluez", path, "org.bluez.Battery1", "Percentage", NULL, 'y', &pct) >= 0 && pct <= 100)
 		return (int)pct;
@@ -347,7 +347,7 @@ bluezpropcb(sd_bus_message *m, void *userdata, sd_bus_error *reterror)
 {
 	const char *aliasname, *iface, *path, *prop;
 	char *alias;
-	int bval, connected, r;
+	int connected, r;
 	uint8_t pct;
 
 	(void)userdata;
@@ -364,8 +364,7 @@ bluezpropcb(sd_bus_message *m, void *userdata, sd_bus_error *reterror)
 			continue;
 		}
 		if (sd_bus_message_enter_container(m, SD_BUS_TYPE_VARIANT, "b") >= 0) {
-			if (sd_bus_message_read(m, "b", &bval) >= 0)
-				connected = bval;
+			sd_bus_message_read(m, "b", &connected);
 			sd_bus_message_exit_container(m);
 		}
 		sd_bus_message_exit_container(m);
@@ -421,13 +420,13 @@ cleanup(void)
 		close(timerfd);
 	if (netlinkfd >= 0)
 		close(netlinkfd);
+	destroysurface();
 	if (buf)
 		wl_buffer_destroy(buf);
 	if (pool)
 		wl_shm_pool_destroy(pool);
 	if (pixeldata && pixeldata != MAP_FAILED)
 		munmap(pixeldata, MAXWIDTH * POPUPHEIGHT * sizeof(*pixeldata));
-	destroysurface();
 	if (reg)
 		wl_registry_destroy(reg);
 	if (shm)
@@ -484,7 +483,7 @@ drainbuf(size_t len)
 	uint8_t b[256];
 	size_t n;
 
-	while (len > 0) {
+	while (len) {
 		n = len < sizeof(b) ? len : sizeof(b);
 		if (recvbuf(b, n) < 0)
 			return -1;
@@ -584,7 +583,7 @@ drawbacklight(int x, int y, uint32_t c)
 static void
 drawbattery(int x, int y, uint32_t c, int charging)
 {
-	double bx1, d;
+	double bx1, d, pxs, pys;
 	int bat, hits, inbolt, infill, px, py, s;
 
 	bat = (curbat < 0) ? 75 : curbat;
@@ -597,13 +596,16 @@ drawbattery(int x, int y, uint32_t c, int charging)
 			d = boxdist(px + 0.5, py + 0.5, x + 23.5, y + 10.0, 0.5, 1.4, 0.6);
 			blendpixel(px, py, c, (int)((0.5 - d) * 255.0));
 
-			if (px < x + 2 || px > x + 20 || py < y + 5 || py > y + 14 || (bx1 <= x + 2.0 && !charging))
+			if (px < x + 2 || px > x + 20 || py < y + 5 || py > y + 14 ||
+			    (bx1 <= x + 2.0 && !charging))
 				continue;
 
 			hits = 0;
 			for (s = 0; s < 4; s++) {
-				infill = px + subpix[s][0] <= bx1;
-				inbolt = charging && inpoly(px + subpix[s][0] - x, py + subpix[s][1] - y, bolt, 6);
+				pxs = px + subpix[s][0];
+				pys = py + subpix[s][1];
+				infill = pxs <= bx1;
+				inbolt = charging && inpoly(pxs - x, pys - y, bolt, 6);
 				if (infill != inbolt)
 					hits++;
 			}
@@ -641,7 +643,7 @@ drawchar(int x, int y, int ch, uint32_t c)
 static void
 drawline(double x0, double y0, double x1, double y1, uint32_t c, double th)
 {
-	double dx, dy, hw, l2, t;
+	double dx, dy, hw, l2, px, py, t;
 	int x, y;
 
 	dx = x1 - x0;
@@ -650,8 +652,12 @@ drawline(double x0, double y0, double x1, double y1, uint32_t c, double th)
 	l2 = dx * dx + dy * dy;
 	for (y = (int)(fmin(y0, y1) - th); y <= (int)(fmax(y0, y1) + th + 1.0); y++) {
 		for (x = (int)(fmin(x0, x1) - th); x <= (int)(fmax(x0, x1) + th + 1.0); x++) {
-			t = l2 <= 0.0001 ? 0.0 : fmin(fmax(((x + 0.5 - x0) * dx + (y + 0.5 - y0) * dy) / l2, 0.0), 1.0);
-			blendpixel(x, y, c, (int)((hw - hypot(x + 0.5 - (x0 + t * dx), y + 0.5 - (y0 + t * dy))) * 255.0));
+			px = x + 0.5;
+			py = y + 0.5;
+			t = l2 <= 0.0001 ? 0.0 :
+			    fmin(fmax(((px - x0) * dx + (py - y0) * dy) / l2, 0.0), 1.0);
+			blendpixel(x, y, c, (int)((hw - hypot(px - (x0 + t * dx),
+			    py - (y0 + t * dy))) * 255.0));
 		}
 	}
 }
@@ -682,7 +688,7 @@ drawslider(int bx, int by, int bgh)
 	const char *text;
 	char s[8];
 	uint32_t col, textcol;
-	int activesq, i, muted, pct, rem, sqx, sx, totalsq, tx, ty;
+	int activesq, i, muted, pct, sqx, sqy, sx, totalsq, tx, ty;
 
 	muted = (osdtype == OSD_VOLUME && curmute);
 	textcol = muted ? COLORDISABLED : COLORTEXT;
@@ -698,20 +704,19 @@ drawslider(int bx, int by, int bgh)
 		pct = 100;
 
 	sx = bx + ICONSIZE + SPACING;
-	rem = (100 % STEPPERCENT != 0);
-	totalsq = 100 / STEPPERCENT + rem;
+	totalsq = (100 + STEPPERCENT - 1) / STEPPERCENT;
 	activesq = (pct + STEPPERCENT - 1) / STEPPERCENT;
 	if (activesq > totalsq)
 		activesq = totalsq;
 
+	sqy = BORDERWIDTH + (bgh - SQUAREHEIGHT) / 2;
 	for (i = 0; i < totalsq; i++) {
 		if (muted)
 			col = COLORDISABLED;
 		else
 			col = (i < activesq) ? COLORACCENT : COLORINACTIVEACCENT;
 		sqx = sx + i * (SQUAREWIDTH + SQUAREGAP);
-		fill(sqx, BORDERWIDTH + (bgh - SQUAREHEIGHT) / 2, SQUAREWIDTH,
-		    SQUAREHEIGHT, col);
+		fill(sqx, sqy, SQUAREWIDTH, SQUAREHEIGHT, col);
 	}
 
 	tx = sx + totalsq * (SQUAREWIDTH + SQUAREGAP) - SQUAREGAP + SPACING;
@@ -809,6 +814,7 @@ drawwifi(int x, int y, uint32_t c, int disconnected)
 static void
 fill(int x, int y, int rw, int rh, uint32_t col)
 {
+	uint32_t *p;
 	int i, j;
 
 	if (x < 0) {
@@ -827,8 +833,9 @@ fill(int x, int y, int rw, int rh, uint32_t col)
 		return;
 
 	for (j = 0; j < rh; j++) {
+		p = pixeldata + (y + j) * curwidth + x;
 		for (i = 0; i < rw; i++)
-			pixeldata[(y + j) * curwidth + (x + i)] = col;
+			p[i] = col;
 	}
 }
 
@@ -870,8 +877,7 @@ inpoly(double px, double py, const double pts[][2], int n)
 static int
 iwdpropcb(sd_bus_message *m, void *userdata, sd_bus_error *reterror)
 {
-	const char *iface, *path, *prop, *val;
-	char state[32];
+	const char *iface, *path, *prop, *state, *val;
 
 	(void)userdata;
 	(void)reterror;
@@ -879,7 +885,7 @@ iwdpropcb(sd_bus_message *m, void *userdata, sd_bus_error *reterror)
 		return 0;
 	if (sd_bus_message_enter_container(m, SD_BUS_TYPE_ARRAY, "{sv}") < 0)
 		return 0;
-	state[0] = '\0';
+	state = NULL;
 	while (sd_bus_message_enter_container(m, SD_BUS_TYPE_DICT_ENTRY, "sv") > 0) {
 		if (sd_bus_message_read(m, "s", &prop) < 0 || strcmp(prop, "State")) {
 			sd_bus_message_skip(m, "v");
@@ -888,14 +894,14 @@ iwdpropcb(sd_bus_message *m, void *userdata, sd_bus_error *reterror)
 		}
 		if (sd_bus_message_enter_container(m, SD_BUS_TYPE_VARIANT, "s") >= 0) {
 			if (sd_bus_message_read(m, "s", &val) >= 0)
-				snprintf(state, sizeof(state), "%s", val);
+				state = val;
 			sd_bus_message_exit_container(m);
 		}
 		sd_bus_message_exit_container(m);
 	}
 	sd_bus_message_exit_container(m);
 
-	if (!state[0])
+	if (!state)
 		return 0;
 
 	path = sd_bus_message_get_path(m);
@@ -981,7 +987,7 @@ pulseconnect(void)
 		return -1;
 	memset(body, 0, sizeof(body));
 	body[0] = 'L';
-	packbe32(body + 1, 35);
+	packbe32(body + 1, PA_PROTOCOL_VERSION);
 	body[5] = 'x';
 	packbe32(body + 6, 256);
 	off = 0;
@@ -1289,13 +1295,9 @@ updatepower(void)
 
 	if (curac >= 0 && initialized) {
 		notifyicon = ICON_BATTERY;
-		if (ac == 1) {
-			notifydisconnected = 0;
-			snprintf(notifytext, sizeof(notifytext), "%d%% charging", cap);
-		} else {
-			notifydisconnected = 1;
-			snprintf(notifytext, sizeof(notifytext), "%d%% discharging", cap);
-		}
+		notifydisconnected = (ac != 1);
+		snprintf(notifytext, sizeof(notifytext), "%d%% %s", cap,
+		    ac == 1 ? "charging" : "discharging");
 		showosd(OSD_NOTIFICATION);
 	}
 
@@ -1306,13 +1308,12 @@ updatepower(void)
 static void
 updatesysfs(void)
 {
-	static int max = -1;
 	int cur, v;
 
 	cur = readsysfs(BACKLIGHTPATH, "brightness");
-	if (max <= 0)
-		max = readsysfs(BACKLIGHTPATH, "max_brightness");
-	v = (cur < 0 || max <= 0) ? 0 : (cur * 100 + max / 2) / max;
+	if (maxbrightness <= 0)
+		maxbrightness = readsysfs(BACKLIGHTPATH, "max_brightness");
+	v = (cur < 0 || maxbrightness <= 0) ? 0 : (cur * 100 + maxbrightness / 2) / maxbrightness;
 
 	if (v == curbright)
 		return;
@@ -1395,9 +1396,9 @@ updatevolume(void)
 		return;
 	}
 
-	if (strcmp(name, cursinkname) != 0) {
-		prevbt = (strncmp(cursinkname, "bluez_output", 12) == 0);
-		isbt = (strncmp(name, "bluez_output", 12) == 0);
+	if (strcmp(name, cursinkname)) {
+		prevbt = !strncmp(cursinkname, "bluez_output", 12);
+		isbt = !strncmp(name, "bluez_output", 12);
 		if (prevbt && !isbt) {
 			notifyicon = ICON_BLUETOOTH;
 			notifydisconnected = 1;
@@ -1445,10 +1446,9 @@ updatewifissid(const char *stationpath)
 		return;
 	ssid = NULL;
 	if (sd_bus_get_property_string(bus, "net.connman.iwd", cnet,
-	    "net.connman.iwd.Network", "Name", NULL, &ssid) >= 0 && ssid) {
+	    "net.connman.iwd.Network", "Name", NULL, &ssid) >= 0 && ssid)
 		snprintf(lastwifissid, sizeof(lastwifissid), "%s", ssid);
-		free(ssid);
-	}
+	free(ssid);
 	free(cnet);
 }
 
@@ -1477,7 +1477,7 @@ main(int argc, char *argv[])
 	testicon = NULL;
 	initialized = 0;
 
-	while ((opt = getopt(argc, argv, "b:c:hn:t:v")) != -1) {
+	while ((opt = getopt(argc, argv, "b:c:hn:t:v")) >= 0) {
 		switch (opt) {
 		case 'b':
 			testpct = parsepct(optarg);
@@ -1521,13 +1521,13 @@ main(int argc, char *argv[])
 				notifyicon = testnotifications[i].icon;
 				notifydisconnected = testnotifications[i].disconnected;
 				snprintf(notifytext, sizeof(notifytext), "%s",
-				    argc > 0 ? argv[0] : testnotifications[i].defaulttext);
+				    argc ? argv[0] : testnotifications[i].defaulttext);
 				break;
 			}
 		}
 		if (notifyicon < 0)
 			errx(1, "invalid notification type: %s", testicon);
-	} else if (argc != 0) {
+	} else if (argc) {
 		usage();
 	}
 
@@ -1563,7 +1563,7 @@ main(int argc, char *argv[])
 	pfds[4].events = POLLIN;
 
 	while (running) {
-		if (!ls && outputcount > 0)
+		if (!ls && outputcount)
 			createsurface();
 		if (!testmode && pulsefd < 0)
 			updatevolume();
