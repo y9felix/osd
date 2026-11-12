@@ -28,7 +28,7 @@
 #define VERSION "1.0"
 #endif
 
-#define LEN(a) (sizeof(a) / sizeof((a)[0]))
+#define LEN(a) (sizeof((a)) / sizeof((a)[0]))
 #define MAXWIDTH 1024
 
 enum {
@@ -149,7 +149,6 @@ static const uint8_t fontdata[95][120] = {
 	{0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,4,203,219,152,10,0,0,0,1,51,104,241,82,0,0,0,0,0,21,234,53,0,0,0,0,0,98,212,4,0,0,0,0,0,57,238,66,0,0,0,0,0,0,122,254,238,10,0,0,0,39,234,114,37,1,0,0,0,103,210,4,0,0,0,0,0,35,237,37,0,0,0,0,6,51,234,88,0,0,0,4,211,254,206,23,0,0,0,1,37,18,0,0,0,0,0,0,0,0,0,0,0,0},
 	{0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,101,218,148,6,1,163,97,35,235,66,176,149,22,223,62,86,196,3,15,191,252,164,3,10,19,0,0,1,15,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0}
 };
-
 
 static const double bolt[6][2] = {
 	{ 13.41, 5.56 }, { 6.90, 10.44 }, { 10.26, 10.44 },
@@ -326,7 +325,10 @@ blendpixel(int x, int y, uint32_t c, int a)
 	if (x < 0 || x >= curwidth || y < 0 || y >= POPUPHEIGHT || a <= 0)
 		return;
 	p = pixeldata + y * curwidth + x;
-	if ((fa = (((c >> 24) & 0xff) * (a > 255 ? 255 : a)) / 255) >= 255) {
+	if (a > 255)
+		a = 255;
+	fa = (((c >> 24) & 0xff) * a) / 255;
+	if (fa >= 255) {
 		*p = c;
 		return;
 	}
@@ -460,7 +462,7 @@ drawbacklight(int x, int y, uint32_t c)
 				blendpixel(px, py, c, (int)((1.0 - d / 0.6) * 180));
 		}
 	}
-	for (i = 0; i < 8; i++)
+	for (i = 0; i < (int)LEN(rays); i++)
 		drawline(cx + rays[i][0] * 7.5, cy + rays[i][1] * 7.5, cx + rays[i][0] * 9.5, cy + rays[i][1] * 9.5, c, 0.6);
 }
 
@@ -471,11 +473,11 @@ bathits(int px, int py, int x, int y, double bx1, int charging)
 	int hits, i, inbolt, infill;
 
 	hits = 0;
-	for (i = 0; i < 4; i++) {
+	for (i = 0; i < (int)LEN(subpix); i++) {
 		pxs = px + subpix[i][0];
 		pys = py + subpix[i][1];
 		infill = pxs <= bx1;
-		inbolt = charging && inpoly(pxs - x, pys - y, bolt, 6);
+		inbolt = charging && inpoly(pxs - x, pys - y, bolt, (int)LEN(bolt));
 		hits += (infill != inbolt);
 	}
 	return hits;
@@ -521,8 +523,8 @@ spkhits(int px, int py, int x, int y)
 	int hits, i;
 
 	hits = 0;
-	for (i = 0; i < 4; i++)
-		hits += inpoly(px + subpix[i][0] - x, py + subpix[i][1] - y, spk, 6);
+	for (i = 0; i < (int)LEN(subpix); i++)
+		hits += inpoly(px + subpix[i][0] - x, py + subpix[i][1] - y, spk, (int)LEN(spk));
 	return hits;
 }
 
@@ -622,7 +624,7 @@ static void
 drawslider(int bx, int by, int bgh)
 {
 	char s[8];
-	uint32_t textcol;
+	uint32_t sqcol, textcol;
 	int activesq, i, muted, pct, sqy, sx, totalsq, ty;
 
 	muted = (osdtype == OSD_VOLUME && curmute);
@@ -645,8 +647,10 @@ drawslider(int bx, int by, int bgh)
 		activesq = totalsq;
 
 	sqy = BORDERWIDTH + (bgh - SQUAREHEIGHT) / 2;
-	for (i = 0; i < totalsq; i++)
-		fill(sx + i * (SQUAREWIDTH + SQUAREGAP), sqy, SQUAREWIDTH, SQUAREHEIGHT, muted ? COLORDISABLED : (i < activesq) ? COLORACCENT : COLORINACTIVEACCENT);
+	for (i = 0; i < totalsq; i++) {
+		sqcol = muted ? COLORDISABLED : (i < activesq ? COLORACCENT : COLORINACTIVEACCENT);
+		fill(sx + i * (SQUAREWIDTH + SQUAREGAP), sqy, SQUAREWIDTH, SQUAREHEIGHT, sqcol);
+	}
 
 	sx += totalsq * (SQUAREWIDTH + SQUAREGAP) - SQUAREGAP + SPACING;
 	ty = BORDERWIDTH + (bgh - FONTHEIGHT) / 2;
@@ -725,6 +729,7 @@ createsurface(void)
 		.closed = lsclosed
 	};
 	uint32_t a;
+	int bottom, left, right, top;
 
 	if (ls || !comp || !shell)
 		return;
@@ -733,7 +738,11 @@ createsurface(void)
 	ls = zwlr_layer_shell_v1_get_layer_surface(shell, surf, NULL, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "osd");
 	zwlr_layer_surface_v1_set_size(ls, curwidth, POPUPHEIGHT);
 	zwlr_layer_surface_v1_set_anchor(ls, a);
-	zwlr_layer_surface_v1_set_margin(ls, (a & ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP) ? EDGEMARGIN : 0, (a & ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT) ? EDGEMARGIN : 0, (a & ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM) ? EDGEMARGIN : 0, (a & ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT) ? EDGEMARGIN : 0);
+	top = (a & ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP) ? EDGEMARGIN : 0;
+	right = (a & ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT) ? EDGEMARGIN : 0;
+	bottom = (a & ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM) ? EDGEMARGIN : 0;
+	left = (a & ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT) ? EDGEMARGIN : 0;
+	zwlr_layer_surface_v1_set_margin(ls, top, right, bottom, left);
 	zwlr_layer_surface_v1_set_exclusive_zone(ls, -1);
 	zwlr_layer_surface_v1_add_listener(ls, &lsl, NULL);
 	wl_surface_commit(surf);
@@ -1131,12 +1140,17 @@ pulseconnect(void)
 	}
 
 	pulsetag = 0;
-	if (pulsereq(PA_CMD_AUTH, body, sizeof(body), resp, sizeof(resp)) < 0 || pulsereq(PA_CMD_SET_CLIENT_NAME, (const uint8_t *)"Ptapplication.name\0L\0\0\0\4x\0\0\0\4osd\0N", 34, resp, sizeof(resp)) < 0 || pulsereq(PA_CMD_SUBSCRIBE, (const uint8_t *)"L\0\0\x02\xff", 5, resp, sizeof(resp)) < 0) {
-		pulsedisconnect();
-		return -1;
-	}
+	if (pulsereq(PA_CMD_AUTH, body, sizeof(body), resp, sizeof(resp)) < 0)
+		goto fail;
+	if (pulsereq(PA_CMD_SET_CLIENT_NAME, (const uint8_t *)"Ptapplication.name\0L\0\0\0\4x\0\0\0\4osd\0N", 34, resp, sizeof(resp)) < 0)
+		goto fail;
+	if (pulsereq(PA_CMD_SUBSCRIBE, (const uint8_t *)"L\0\0\x02\xff", 5, resp, sizeof(resp)) < 0)
+		goto fail;
 
 	return 0;
+fail:
+	pulsedisconnect();
+	return -1;
 }
 
 static int
@@ -1287,7 +1301,8 @@ setup(void)
 		.global_remove = regremove
 	};
 	struct sockaddr_nl sa;
-	int fd, sz;
+	size_t sz;
+	int fd;
 
 	curwidth = POPUPWIDTH;
 	if (!(dpy = wl_display_connect(NULL)))
@@ -1300,15 +1315,15 @@ setup(void)
 	if (!comp || !shell || !shm)
 		errx(1, "missing wayland globals");
 
-	sz = MAXWIDTH * POPUPHEIGHT * (int)sizeof(*pixeldata);
+	sz = MAXWIDTH * POPUPHEIGHT * sizeof(*pixeldata);
 	if ((fd = memfd_create("osd", MFD_CLOEXEC)) < 0)
 		err(1, "memfd_create");
-	if (ftruncate(fd, sz) < 0)
+	if (ftruncate(fd, (off_t)sz) < 0)
 		err(1, "ftruncate");
 	pixeldata = mmap(NULL, sz, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
 	if (pixeldata == MAP_FAILED)
 		err(1, "mmap");
-	pool = wl_shm_create_pool(shm, fd, sz);
+	pool = wl_shm_create_pool(shm, fd, (int32_t)sz);
 	close(fd);
 
 	buf = wl_shm_pool_create_buffer(pool, 0, curwidth, POPUPHEIGHT, curwidth * (int)sizeof(*pixeldata), WL_SHM_FORMAT_ARGB8888);
@@ -1370,6 +1385,7 @@ cleanup(void)
 int
 main(int argc, char *argv[])
 {
+	const struct testnotification *tn;
 	struct pollfd pfds[5];
 	char *testicon;
 	uint64_t exp;
@@ -1392,7 +1408,7 @@ main(int argc, char *argv[])
 			testmode = 1;
 			break;
 		case 'c':
-			curcorner = parsenum(optarg, 0, 3, "corner");
+			curcorner = parsenum(optarg, 0, (int)LEN(corneranchors) - 1, "corner");
 			break;
 		case 'n':
 			testicon = optarg;
@@ -1420,10 +1436,11 @@ main(int argc, char *argv[])
 			usage();
 		notifyicon = -1;
 		for (i = 0; i < (int)LEN(testnotifications); i++) {
-			if (!strcmp(testicon, testnotifications[i].type)) {
-				notifyicon = testnotifications[i].icon;
-				notifydisconnected = testnotifications[i].disconnected;
-				snprintf(notifytext, sizeof(notifytext), "%s", argc ? argv[0] : testnotifications[i].defaulttext);
+			tn = &testnotifications[i];
+			if (!strcmp(testicon, tn->type)) {
+				notifyicon = tn->icon;
+				notifydisconnected = tn->disconnected;
+				snprintf(notifytext, sizeof(notifytext), "%s", argc ? argv[0] : tn->defaulttext);
 				break;
 			}
 		}
@@ -1437,15 +1454,11 @@ main(int argc, char *argv[])
 	signal(SIGINT, sighandler);
 	setup();
 	if (testmode) {
-		if (testtype == OSD_NOTIFICATION) {
-			showosd(OSD_NOTIFICATION);
-		} else if (testtype == OSD_VOLUME) {
+		if (testtype == OSD_VOLUME)
 			curvol = testpct;
-			showosd(OSD_VOLUME);
-		} else if (testtype == OSD_BRIGHTNESS) {
+		else if (testtype == OSD_BRIGHTNESS)
 			curbright = testpct;
-			showosd(OSD_BRIGHTNESS);
-		}
+		showosd(testtype);
 	} else {
 		updatepower();
 		updatesysfs();
@@ -1481,7 +1494,8 @@ main(int argc, char *argv[])
 
 		if (poll(pfds, (nfds_t)LEN(pfds), -1) < 0) {
 			wl_display_cancel_read(dpy);
-			running = (errno == EINTR);
+			if (errno != EINTR)
+				break;
 			continue;
 		}
 
@@ -1495,7 +1509,8 @@ main(int argc, char *argv[])
 
 		if (timerfd >= 0 && (pfds[1].revents & POLLIN) && read(timerfd, &exp, sizeof(exp)) > 0) {
 			hideosd();
-			running = !testmode;
+			if (testmode)
+				running = 0;
 		}
 
 		if (!testmode && netlinkfd >= 0 && (pfds[2].revents & POLLIN)) {
