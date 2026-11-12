@@ -1,4 +1,5 @@
 osd
 *.o
+config.h
 wlr-layer-shell-unstable-v1-client-protocol.h
 wlr-layer-shell-unstable-v1-protocol.c
