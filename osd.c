@@ -372,15 +372,16 @@ fill(int x, int y, int rw, int rh, uint32_t col)
 static void
 drawchar(int x, int y, int ch, uint32_t c)
 {
+	const uint8_t *p;
 	int col, row;
-	uint8_t a;
 
 	ch = (ch >= 32 && ch <= 126) ? ch - 32 : 0;
+	p = fontdata[ch];
 	for (row = 0; row < FONTHEIGHT; row++) {
 		for (col = 0; col < FONTWIDTH; col++) {
-			a = fontdata[ch][row * FONTWIDTH + col];
-			if (a)
-				blendpixel(x + col, y + row, c, a);
+			if (*p)
+				blendpixel(x + col, y + row, c, *p);
+			p++;
 		}
 	}
 }
@@ -558,11 +559,12 @@ drawvolume(int x, int y, uint32_t c)
 }
 
 static void
-drawwifiarc(double cx, double cy, double r, double hw, uint32_t c)
+drawwifiarc(double cx, double cy, double r, uint32_t c, double th)
 {
-	double d, dx, dy;
+	double d, dx, dy, hw;
 	int px, py;
 
+	hw = th * 0.5 + 0.5;
 	for (py = (int)(cy - r - 2.0); py <= (int)cy; py++) {
 		for (px = (int)(cx - r - 2.0); px <= (int)(cx + r + 2.0); px++) {
 			dx = px + 0.5 - cx;
@@ -594,7 +596,7 @@ drawwifi(int x, int y, uint32_t c, int disconnected)
 	}
 
 	for (i = 0; i < 4; i++)
-		drawwifiarc(cx, cy, 3.6 + i * 2.8, 1.7 * 0.5 + 0.5, c);
+		drawwifiarc(cx, cy, 3.6 + i * 2.8, c, 1.7);
 
 	if (disconnected)
 		drawline(x + 4.0, y + 16.4, x + 16.0, y + 4.4, c, 1.8);
@@ -831,11 +833,11 @@ updatesysfs(void)
 {
 	int cur, v;
 
-	cur = readsysfs(BACKLIGHTPATH, "brightness");
-	if (maxbrightness <= 0)
-		maxbrightness = readsysfs(BACKLIGHTPATH, "max_brightness");
-	v = (cur < 0 || maxbrightness <= 0) ? 0 : (cur * 100 + maxbrightness / 2) / maxbrightness;
-
+	if ((cur = readsysfs(BACKLIGHTPATH, "brightness")) < 0)
+		return;
+	if (maxbrightness <= 0 && (maxbrightness = readsysfs(BACKLIGHTPATH, "max_brightness")) <= 0)
+		return;
+	v = (cur * 100 + maxbrightness / 2) / maxbrightness;
 	if (v == curbright)
 		return;
 
@@ -855,7 +857,7 @@ updatepower(void)
 
 	cap = readsysfs(BATTERYPATH, "capacity");
 	if (cap < 0)
-		cap = 0;
+		cap = (curbat >= 0) ? curbat : 0;
 	if (cap > 100)
 		cap = 100;
 
