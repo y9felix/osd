@@ -1098,11 +1098,10 @@ pulseconnect(void)
 
 	pulsedisconnect();
 	if (!(home = getenv("HOME"))) {
-		if ((pw = getpwuid(getuid())))
-			home = pw->pw_dir;
+		if (!(pw = getpwuid(getuid())))
+			return -1;
+		home = pw->pw_dir;
 	}
-	if (!home)
-		return -1;
 
 	snprintf(path, sizeof(path), PULSECOOKIE, home);
 	if ((fd = open(path, O_RDONLY | O_CLOEXEC)) < 0)
@@ -1136,21 +1135,19 @@ pulseconnect(void)
 	tv.tv_usec = 100000;
 	setsockopt(pulsefd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
 
-	if (connect(pulsefd, (struct sockaddr *)&sa, sizeof(sa)) < 0) {
-		pulsedisconnect();
-		return -1;
-	}
+	if (connect(pulsefd, (struct sockaddr *)&sa, sizeof(sa)) < 0)
+		goto disconnect;
 
 	pulsetag = 0;
 	if (pulsereq(PA_CMD_AUTH, body, sizeof(body), resp, sizeof(resp)) < 0)
-		goto fail;
+		goto disconnect;
 	if (pulsereq(PA_CMD_SET_CLIENT_NAME, (const uint8_t *)"Ptapplication.name\0L\0\0\0\4x\0\0\0\4osd\0N", 34, resp, sizeof(resp)) < 0)
-		goto fail;
+		goto disconnect;
 	if (pulsereq(PA_CMD_SUBSCRIBE, (const uint8_t *)"L\0\0\x02\xff", 5, resp, sizeof(resp)) < 0)
-		goto fail;
+		goto disconnect;
 
 	return 0;
-fail:
+disconnect:
 	pulsedisconnect();
 	return -1;
 }
@@ -1231,15 +1228,13 @@ updatevolume(void)
 		if (prevbt != isbt) {
 			notifyicon = ICON_BLUETOOTH;
 			notifydisconnected = prevbt;
-			if (prevbt) {
+			bpct = prevbt ? -1 : bluezbattery(name);
+			if (prevbt)
 				snprintf(notifytext, sizeof(notifytext), "%s disconnected", cursinkdesc[0] ? cursinkdesc : "Device");
-			} else {
-				bpct = bluezbattery(name);
-				if (bpct >= 0)
-					snprintf(notifytext, sizeof(notifytext), "%s %d%% connected", desc[0] ? desc : "Device", bpct);
-				else
-					snprintf(notifytext, sizeof(notifytext), "%s connected", desc[0] ? desc : "Device");
-			}
+			else if (bpct >= 0)
+				snprintf(notifytext, sizeof(notifytext), "%s %d%% connected", desc[0] ? desc : "Device", bpct);
+			else
+				snprintf(notifytext, sizeof(notifytext), "%s connected", desc[0] ? desc : "Device");
 			showosd(OSD_NOTIFICATION);
 		}
 		snprintf(cursinkname, sizeof(cursinkname), "%s", name);
@@ -1436,18 +1431,16 @@ main(int argc, char *argv[])
 	if (testmode && testtype == OSD_NOTIFICATION) {
 		if (argc > 1)
 			usage();
-		notifyicon = -1;
 		for (i = 0; i < (int)LEN(testnotifications); i++) {
-			tn = &testnotifications[i];
-			if (!strcmp(testicon, tn->type)) {
-				notifyicon = tn->icon;
-				notifydisconnected = tn->disconnected;
-				snprintf(notifytext, sizeof(notifytext), "%s", argc ? argv[0] : tn->defaulttext);
+			if (!strcmp(testicon, testnotifications[i].type))
 				break;
-			}
 		}
-		if (notifyicon < 0)
+		if (i == (int)LEN(testnotifications))
 			errx(1, "invalid notification type: %s", testicon);
+		tn = &testnotifications[i];
+		notifyicon = tn->icon;
+		notifydisconnected = tn->disconnected;
+		snprintf(notifytext, sizeof(notifytext), "%s", argc ? argv[0] : tn->defaulttext);
 	} else if (argc) {
 		usage();
 	}
