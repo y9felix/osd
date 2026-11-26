@@ -730,14 +730,27 @@ createsurface(void)
 		.configure = lscfg,
 		.closed = lsclosed
 	};
+	struct wl_region *r;
 	uint32_t a;
 	int bottom, left, right, top;
 
 	if (ls || !comp || !shell)
 		return;
 	a = corneranchors[curcorner];
-	surf = wl_compositor_create_surface(comp);
-	ls = zwlr_layer_shell_v1_get_layer_surface(shell, surf, NULL, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "osd");
+	if (!(surf = wl_compositor_create_surface(comp)))
+		return;
+	if (!(r = wl_compositor_create_region(comp))) {
+		wl_surface_destroy(surf);
+		surf = NULL;
+		return;
+	}
+	wl_surface_set_input_region(surf, r);
+	wl_region_destroy(r);
+	if (!(ls = zwlr_layer_shell_v1_get_layer_surface(shell, surf, NULL, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "osd"))) {
+		wl_surface_destroy(surf);
+		surf = NULL;
+		return;
+	}
 	zwlr_layer_surface_v1_set_size(ls, curwidth, POPUPHEIGHT);
 	zwlr_layer_surface_v1_set_anchor(ls, a);
 	top = (a & ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP) ? EDGEMARGIN : 0;
