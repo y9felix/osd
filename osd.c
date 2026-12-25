@@ -821,8 +821,7 @@ show_osd(struct osd *osd)
 	arm_timer(osd->timer_fd, HIDETIME);
 	if (w != osd->wl.cv.width)
 		set_width(&osd->wl, w);
-	else
-		draw_osd(osd);
+	draw_osd(osd);
 }
 
 static void
@@ -851,10 +850,11 @@ read_sysfs(const char *base, const char *entry)
 	char *end;
 	char b[32], p[128];
 	long val;
-	int fd, n;
+	ssize_t n;
+	int fd, len;
 
-	n = snprintf(p, sizeof(p), "%s/%s", base, entry);
-	if (n < 0 || (size_t)n >= sizeof(p))
+	len = snprintf(p, sizeof(p), "%s/%s", base, entry);
+	if (len < 0 || (size_t)len >= sizeof(p))
 		return -1;
 	if ((fd = open(p, O_RDONLY | O_CLOEXEC)) < 0)
 		return -1;
@@ -866,7 +866,7 @@ read_sysfs(const char *base, const char *entry)
 	b[n] = '\0';
 	errno = 0;
 	val = strtol(b, &end, 10);
-	if (errno || end == b || val < 0 || val > INT_MAX)
+	if (errno || end == b || (*end != '\0' && *end != '\n') || val < 0 || val > INT_MAX)
 		return -1;
 	return (int)val;
 }
@@ -1402,7 +1402,8 @@ init_wayland(struct osd *osd)
 	wl->cv.height = POPUPHEIGHT;
 	if (!(wl->dpy = wl_display_connect(NULL)))
 		errx(1, "failed to connect to wayland display");
-	wl->reg = wl_display_get_registry(wl->dpy);
+	if (!(wl->reg = wl_display_get_registry(wl->dpy)))
+		errx(1, "failed to get wayland registry");
 	wl_registry_add_listener(wl->reg, &reg_listener, osd);
 	wl_display_roundtrip(wl->dpy);
 	if (!wl->comp || !wl->shell || !wl->shm)
@@ -1524,6 +1525,20 @@ dispatch_events(struct osd *osd, const struct pollfd *pfds)
 	}
 }
 
+static int
+prepare_read(struct wl_display *dpy)
+{
+	while (wl_display_prepare_read(dpy) < 0) {
+		if (wl_display_dispatch_pending(dpy) < 0)
+			return -1;
+	}
+	if (wl_display_flush(dpy) < 0 && errno != EAGAIN) {
+		wl_display_cancel_read(dpy);
+		return -1;
+	}
+	return 0;
+}
+
 static void
 run_loop(struct osd *osd)
 {
@@ -1547,9 +1562,8 @@ run_loop(struct osd *osd)
 		pfds[3].fd = osd->pa.fd;
 		pfds[4].fd = osd->bus ? sd_bus_get_fd(osd->bus) : -1;
 		pfds[4].events = osd->bus ? sd_bus_get_events(osd->bus) : 0;
-		while (wl_display_prepare_read(osd->wl.dpy) < 0)
-			wl_display_dispatch_pending(osd->wl.dpy);
-		wl_display_flush(osd->wl.dpy);
+		if (prepare_read(osd->wl.dpy) < 0)
+			break;
 		if (osd->bus)
 			sd_bus_flush(osd->bus);
 		rc = poll(pfds, (nfds_t)LEN(pfds), -1);
