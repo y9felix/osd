@@ -35,7 +35,8 @@
 enum {
 	OSD_VOLUME,
 	OSD_BRIGHTNESS,
-	OSD_NOTIFICATION
+	OSD_NOTIFICATION,
+	OSD_MIC
 };
 
 enum {
@@ -110,11 +111,15 @@ struct osd {
 	sd_bus *bus;
 	int timer_fd;
 	int netlink_fd;
+	int ctl_fd;
 	int ac;
 	int bat;
 	int bright;
 	int max_bright;
 	int oneshot;
+	int bt_connected;
+	char ctl_path[108];
+	char bt_path[64];
 	char wifi_ssid[64];
 };
 
@@ -582,6 +587,36 @@ draw_wifi_arc(struct canvas *cv, double cx, double cy, double r, uint32_t col, d
 }
 
 static void
+draw_mic(struct canvas *cv, int x, int y, uint32_t col)
+{
+	double cx, cy, d, dx, dy;
+	int px, py;
+
+	cx = x + 10.0;
+	cy = y + 9.2;
+	for (py = y + 1; py <= y + 14; py++) {
+		for (px = x + 6; px <= x + 14; px++) {
+			d = box_dist(px + 0.5, py + 0.5, cx, y + 7.2, 0.0, 2.6, 2.8);
+			blend_pixel(cv, px, py, col, (int)((0.5 - d) * 255.0));
+		}
+	}
+	for (py = y + 9; py <= y + 16; py++) {
+		for (px = x + 3; px <= x + 17; px++) {
+			dx = px + 0.5 - cx;
+			dy = py + 0.5 - cy;
+			if (dy >= 0.0) {
+				d = fabs(hypot(dx, dy) - 5.0);
+				blend_pixel(cv, px, py, col, (int)((1.25 - d) * 255.0));
+			}
+		}
+	}
+	draw_line(cv, x + 5.0, y + 7.6, x + 5.0, y + 9.2, col, 1.5);
+	draw_line(cv, x + 15.0, y + 7.6, x + 15.0, y + 9.2, col, 1.5);
+	draw_line(cv, cx, y + 14.2, cx, y + 17.6, col, 1.5);
+	draw_line(cv, x + 6.6, y + 17.6, x + 13.4, y + 17.6, col, 1.5);
+}
+
+static void
 draw_wifi(struct canvas *cv, int x, int y, uint32_t col, int disconnected)
 {
 	double cx, cy, d;
@@ -679,10 +714,14 @@ draw_osd(struct osd *osd)
 	fill_rect(&wl->cv, BORDERWIDTH, BORDERWIDTH, bgw, bgh, COLORBG);
 	bx = BORDERWIDTH + PADDINGX;
 	by = BORDERWIDTH + (bgh - ICONSIZE) / 2;
-	if (osd->view.type == OSD_NOTIFICATION)
+	if (osd->view.type == OSD_MIC) {
+		draw_mic(&wl->cv, bx, by, COLORTEXT);
+		draw_string(&wl->cv, bx + ICONSIZE + SPACING, BORDERWIDTH + (bgh - FONTHEIGHT) / 2, "Recording...", COLORTEXT);
+	} else if (osd->view.type == OSD_NOTIFICATION) {
 		draw_notification(&wl->cv, &osd->view, bx, by, bgh);
-	else
+	} else {
 		draw_slider(&wl->cv, &osd->view, bx, by, bgh);
+	}
 	commit_frame(wl);
 }
 
@@ -809,7 +848,11 @@ show_osd(struct osd *osd)
 {
 	int isz, w;
 
-	if (osd->view.type == OSD_NOTIFICATION) {
+	if (osd->view.type == OSD_MIC) {
+		w = BORDERWIDTH * 2 + PADDINGX * 2 + ICONSIZE + SPACING + (int)strlen("Recording...") * FONTWIDTH;
+		if (w > MAXWIDTH)
+			w = MAXWIDTH;
+	} else if (osd->view.type == OSD_NOTIFICATION) {
 		isz = (osd->view.icon == ICON_BATTERY) ? ICONSIZE * 5 / 4 : ICONSIZE;
 		w = BORDERWIDTH * 2 + PADDINGX * 2 + isz + SPACING + (int)strlen(osd->view.text) * FONTWIDTH;
 		if (w > MAXWIDTH)
@@ -818,7 +861,7 @@ show_osd(struct osd *osd)
 		w = POPUPWIDTH;
 	}
 	osd->wl.visible = 1;
-	arm_timer(osd->timer_fd, HIDETIME);
+	arm_timer(osd->timer_fd, osd->view.type == OSD_MIC ? 0 : HIDETIME);
 	if (w != osd->wl.cv.width)
 		set_width(&osd->wl, w);
 	draw_osd(osd);
@@ -1032,9 +1075,18 @@ bluez_prop_cb(sd_bus_message *m, void *data, sd_bus_error *ret_error)
 	(void)ret_error;
 	osd = data;
 	connected = -1;
-	if (!read_dbus_prop(m, "org.bluez.Device1", "Connected", 'b', &connected) || connected < 0)
-		return 0;
+	if (!read_dbus_prop(m, "org.bluez.Device1", "Connected", 'b', &connected)) {
+		sd_bus_message_rewind(m, 1);
+		if (!read_dbus_prop(m, "org.bluez.MediaControl1", "Connected", 'b', &connected))
+			return 0;
+	}
 	path = sd_bus_message_get_path(m);
+	if (!path || connected < 0)
+		return 0;
+	if (strcmp(osd->bt_path, path) == 0 && osd->bt_connected == connected)
+		return 0;
+	snprintf(osd->bt_path, sizeof(osd->bt_path), "%s", path);
+	osd->bt_connected = connected;
 	alias = NULL;
 	sd_bus_get_property_string(osd->bus, "org.bluez", path, "org.bluez.Device1", "Alias", NULL, &alias);
 	alias_name = alias ? alias : "Device";
@@ -1431,10 +1483,35 @@ init_wayland(struct osd *osd)
 }
 
 static void
+init_ctl(struct osd *osd)
+{
+	struct sockaddr_un sa;
+	int len;
+
+	len = snprintf(osd->ctl_path, sizeof(osd->ctl_path), OSDPATH, (unsigned int)getuid());
+	if (len < 0 || (size_t)len >= sizeof(osd->ctl_path)) {
+		osd->ctl_path[0] = '\0';
+		return;
+	}
+	if ((osd->ctl_fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0)) < 0)
+		return;
+	memset(&sa, 0, sizeof(sa));
+	sa.sun_family = AF_UNIX;
+	memcpy(sa.sun_path, osd->ctl_path, (size_t)len + 1);
+	unlink(osd->ctl_path);
+	if (bind(osd->ctl_fd, (struct sockaddr *)&sa, sizeof(sa)) < 0) {
+		close(osd->ctl_fd);
+		osd->ctl_fd = -1;
+		osd->ctl_path[0] = '\0';
+	}
+}
+
+static void
 init_daemon(struct osd *osd)
 {
 	struct sockaddr_nl sa;
 
+	init_ctl(osd);
 	if ((osd->netlink_fd = socket(AF_NETLINK, SOCK_RAW | SOCK_NONBLOCK | SOCK_CLOEXEC, NETLINK_KOBJECT_UEVENT)) >= 0) {
 		memset(&sa, 0, sizeof(sa));
 		sa.nl_family = AF_NETLINK;
@@ -1469,6 +1546,11 @@ cleanup(struct osd *osd)
 		close(osd->timer_fd);
 	if (osd->netlink_fd >= 0)
 		close(osd->netlink_fd);
+	if (osd->ctl_fd >= 0) {
+		close(osd->ctl_fd);
+		if (osd->ctl_path[0] != '\0')
+			unlink(osd->ctl_path);
+	}
 	destroy_surface(wl);
 	if (wl->buf)
 		wl_buffer_destroy(wl->buf);
@@ -1499,6 +1581,31 @@ drain_netlink(int fd)
 }
 
 static void
+handle_ctl(struct osd *osd)
+{
+	char buf[32];
+	ssize_t n;
+
+	for (;;) {
+		n = recv(osd->ctl_fd, buf, sizeof(buf) - 1, 0);
+		if (n < 0 && errno == EINTR)
+			continue;
+		if (n <= 0)
+			break;
+		while (n > 0 && (buf[n - 1] == '\n' || buf[n - 1] == '\r'))
+			n--;
+		buf[n] = '\0';
+		if (strcmp(buf, "mic 1") == 0) {
+			osd->view.type = OSD_MIC;
+			show_osd(osd);
+		} else if (strcmp(buf, "mic 0") == 0 && osd->view.type == OSD_MIC) {
+			arm_timer(osd->timer_fd, 0);
+			hide_osd(&osd->wl);
+		}
+	}
+}
+
+static void
 dispatch_events(struct osd *osd, const struct pollfd *pfds)
 {
 	uint64_t exp;
@@ -1523,6 +1630,8 @@ dispatch_events(struct osd *osd, const struct pollfd *pfds)
 		while (sd_bus_process(osd->bus, NULL) > 0)
 			continue;
 	}
+	if (osd->ctl_fd >= 0 && (pfds[5].revents & POLLIN))
+		handle_ctl(osd);
 }
 
 static int
@@ -1542,7 +1651,7 @@ prepare_read(struct wl_display *dpy)
 static void
 run_loop(struct osd *osd)
 {
-	struct pollfd pfds[5];
+	struct pollfd pfds[6];
 	int rc;
 
 	memset(pfds, 0, sizeof(pfds));
@@ -1553,6 +1662,8 @@ run_loop(struct osd *osd)
 	pfds[2].fd = osd->netlink_fd;
 	pfds[2].events = POLLIN;
 	pfds[3].events = POLLIN;
+	pfds[5].fd = osd->ctl_fd;
+	pfds[5].events = POLLIN;
 
 	while (running) {
 		if (!osd->wl.ls && osd->wl.output_count > 0)
@@ -1665,10 +1776,12 @@ main(int argc, char *argv[])
 	osd.pa.vol = -1;
 	osd.timer_fd = -1;
 	osd.netlink_fd = -1;
+	osd.ctl_fd = -1;
 	osd.ac = -1;
 	osd.bat = -1;
 	osd.bright = -1;
 	osd.max_bright = -1;
+	osd.bt_connected = -1;
 
 	parse_args(argc, argv, &osd);
 	signal(SIGTERM, sig_handler);

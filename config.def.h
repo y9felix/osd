@@ -38,5 +38,6 @@ enum {
 #define BACKLIGHTPATH "/sys/class/backlight/intel_backlight"
 #define BATTERYPATH "/sys/class/power_supply/BAT0"
 #define IWDPATH "/net/connman/iwd/0/3"
+#define OSDPATH "/run/user/%u/osd.sock"
 #define PULSEPATH "/run/user/%u/pulse/native"
 #define PULSECOOKIE "%s/.config/pulse/cookie"
